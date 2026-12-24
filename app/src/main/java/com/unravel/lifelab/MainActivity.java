@@ -64,8 +64,39 @@ public class MainActivity extends Activity {
  }
  public class Bridge {
   @JavascriptInterface public String load(){try{return new String(store.readFully(),StandardCharsets.UTF_8);}catch(FileNotFoundException e){return "";}catch(Exception e){return "!ERROR!";}}
+  private boolean write(AtomicFile target, byte[] bytes){
+   FileOutputStream out=null;
+   try {
+    out=target.startWrite();
+    out.write(bytes);
+    target.finishWrite(out);
+    return true;
+   } catch(IOException e) {
+    if(out!=null) target.failWrite(out);
+    return false;
+   }
+  }
+  private byte[] validatedBytes(String data) throws Exception {
+   byte[] bytes=data.getBytes(StandardCharsets.UTF_8);
+   if(bytes.length>MAX || new JSONObject(data).getInt("version")!=2) throw new IOException("Invalid database");
+   return bytes;
+  }
   @JavascriptInterface public synchronized boolean save(String data){
-   FileOutputStream out=null;try{byte[] bytes=data.getBytes(StandardCharsets.UTF_8);if(bytes.length>MAX)return false;new JSONObject(data);out=store.startWrite();out.write(bytes);store.finishWrite(out);return true;}catch(Exception e){if(out!=null)store.failWrite(out);return false;}
+   try { return write(store,validatedBytes(data)); } catch(Exception e) { return false; }
+  }
+  @JavascriptInterface public synchronized boolean saveWithBackup(String expected,String data,String operation){
+   try {
+    final String fileName;
+    if ("migration".equals(operation)) fileName="lifelab-v1-before-migration.json";
+    else if ("restore".equals(operation)) fileName="lifelab-before-restore.json";
+    else return false;
+    byte[] next=validatedBytes(data);
+    byte[] previous;
+    try { previous=store.readFully(); } catch(FileNotFoundException e) { previous=new byte[0]; }
+    if(!expected.equals(new String(previous,StandardCharsets.UTF_8))) return false;
+    if(previous.length!=0 && !write(new AtomicFile(new File(getFilesDir(),fileName)),previous)) return false;
+    return write(store,next);
+   } catch(Exception e) { return false; }
   }
   @JavascriptInterface public void exportFile(String name,String data){runOnUiThread(()->{pendingExport=data;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");i.putExtra(Intent.EXTRA_TITLE,name.replaceAll("[^A-Za-z0-9_.-]","_"));try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingExport=null;callback("error","无法打开文件选择器 / File picker unavailable");}});}
   @JavascriptInterface public void importFile(){runOnUiThread(()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(i,IMPORT);}catch(Exception e){callback("error","无法打开文件选择器 / File picker unavailable");}});}
@@ -83,6 +114,10 @@ public class MainActivity extends Activity {
   if(req==IMPORT&&res==RESULT_OK&&i!=null){try{callback("import",new String(readLimited(getContentResolver().openInputStream(i.getData()),MAX),StandardCharsets.UTF_8));}catch(Exception e){callback("error","文件无法读取或过大 / Invalid or oversized file");}}
   if(req==EXPORT){String data=pendingExport;pendingExport=null;if(res==RESULT_OK&&i!=null&&data!=null){try(OutputStream out=getContentResolver().openOutputStream(i.getData())){out.write(data.getBytes(StandardCharsets.UTF_8));callback("exported","OK");}catch(Exception e){callback("error","导出失败 / Export failed");}}}
  }
- @Override public void onBackPressed(){web.evaluateJavascript("window.appBack&&window.appBack()",null);}
+ @Override public void onBackPressed(){
+  web.evaluateJavascript("window.appBack ? window.appBack() : false", handled -> {
+   if (!"true".equals(handled) && !isFinishing()) finish();
+  });
+ }
  @Override protected void onDestroy(){web.removeJavascriptInterface("LifeNative");web.destroy();super.onDestroy();}
 }
