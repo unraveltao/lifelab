@@ -1,40 +1,52 @@
-# LifeLab v0.1.0 — 个人测试版 / Personal preview
+# LifeLab Android 0.2.0
 
-LifeLab 是以手机为中心的轻量健康笔记、记录、待办和个人观察实验工具。首位用户是 Tom。此版本目标是尽快开始日常使用和反馈，不是经过完整设备验证的商店正式版本。
+LifeLab 在手机本地管理笔记、待办、状态和观察实验。应用 ID 为 `com.unravel.lifelab`，最低 Android 8（API 26），目标 API 35。此版本是个人测试包，构建采用临时签名。
 
-## Android 安装
-- APK 包名：com.unravel.lifelab，版本 0.1.0 (1)，Android 8.0/API 26 及以上，目标 API 35。优先在 vivo X80 Android 13 验收。
-- 下载 release 中的 APK，点开并按 Android 的常规安装提示安装。只安装来自当前交付的文件。
-- 首次使用无数据、无需账号、无网络权限，也无需服务器。先用非敏感模拟内容检查记录、重启、导出及恢复，再录入实际资料。
-- 当前 APK 使用临时个人测试签名，不是正式发布签名；源码压缩包不含签名私钥。后续如果签名改变，Android 会拒绝覆盖，须先导出备份，再卸载并安装新版本，随后恢复。卸载会清除本地数据。
+## 安装和保留原数据
 
-## 实现
-- 原生 Android Java Activity + 自带 HTML/CSS/JS 的本地 WebView；没有远端网页，没有外部运行时脚本、第三方跟踪或云服务。
-- 今日：身体感受、精力、心情（可选 0–10 主观自评）、近期时间线、任务、实验入口；无记录显示缺失而非零；不等同医学分数。
-- 笔记：身体、心理、运动、营养、睡眠、医疗六个分类；目录卡片、嵌套子文件夹、文件式笔记，新增/编辑/移动/删除、全局搜索。删除文件夹前须先移走内容。文本/Markdown 源文编辑；可附 PDF、图片、纯文本/Markdown 文件（每个 8 MB）。打开附件交给系统文件查看器。
-- 待办：新增、编辑、删除、日期、分类、完成状态和筛选。
-- 实验：问题、计划、可自定义的一个数值指标和单位、原始观察、趋势条、计划版本历史、暂停/完成；不诊断、不提供自动医疗方案。记录可以删除；本版不是不可篡改的临床档案。
-- 主题：青绿、浅色、深色、雾蓝、柔粉、暖黄、跟随系统；字体五种类别和三级大小，系统没有对应字体时回退；简体中文/英语/跟随系统。
-- 本地 JSON 使用 Android 应用私有目录 AtomicFile 写入（上限 48 MB），系统自动备份禁用，不请求权限。完整 JSON 备份包含附件，未做独立加密；由用户选择导出位置并保管。文件恢复需确认。
-- AI 协作：用户主动导出指定实验 JSON；导入格式 `{"category":"mind","text":"观察草稿"}` 的 AI 记录，显示可编辑预览，确认后保存并标记来源。本版无实时 MCP 或 AI 模型服务。
-- 设计：原始温暖色彩、轻量像素式状态条、圆润底部导航、堆叠文件卡片。Figma 参考：https://www.figma.com/design/KDhcxSqQxfrq6sOJspeGhQ?node-id=8-88 。
+1. 如手机已有 v0.1，先在旧版打开设置，选择 **导出完整备份**。选择本机存储，将 JSON 复制到安全的位置，核对文件可读且大小合理。备份包含原文和附件，未经额外加密。暂时保留旧 APK 和原始 JSON。
+2. 在无旧包的测试设备上，通过系统文件管理器打开 v0.2 APK 并按系统提示安装。手机中已有旧版时，两个包的签名不同，无法覆盖安装。请先保留旧版，等确认备份可用并决定替换后，再手动卸载旧版。卸载会清除手机中原有的应用私有数据。
+3. 在 v0.2 的设置中选择 **恢复备份**，选择原始 v0.1 JSON，核对预览并确认。应用会保留原有内容、附件、来源、状态、历史和关联，并迁移到 schema 2。重新启动后抽查笔记和附件、状态、任务和实验历史。失败时保留原始 JSON，停止替换操作。
+4. 回滚时，先另存 v0.2 备份以留存新记录。经你明确决定后再移除 v0.2、安装原 v0.1 APK，并恢复原始 v0.1 JSON。v0.1 无法读取 v0.2 schema 2 的备份。
 
-## 构建
-需要 Java（本次 JRE 21）、Eclipse ECJ JAR、Android SDK API 35、Build Tools 35（含 core-lambda-stubs.jar、aapt2、D8、zipalign、apksigner），zip/keytool，bash。
-```sh
-ANDROID_JAR=/path/android-35/android.jar \
-BUILD_TOOLS=/path/build-tools/35.0.0 \
-ECJ_JAR=/path/ecj.jar \
-./build.sh
+旧数据库仍能由同签名新版读取时，应用会在原子替换前保存原始 JSON 的应用私有快照。用户确认恢复前也会保存现有数据库快照。这些应用私有快照随卸载清除。每次构建会生成新测试证书，签名私钥构建后移除。同一个已交付 APK 可以重复使用。
+
+## 构建和核验
+
+Windows 构建使用 JDK 17、Android SDK 36、Build Tools 36.0.0 和 Python 3。无需 Gradle 或联网构建。以下命令从 LifeLab 源码根目录执行。
+
+```powershell
+$stage = 'E:\40_Workspace\Codex\LifeLab'
+$sdk = 'E:\70_System\Development\android-sdk'
+$jdk = 'E:\70_System\Runtimes\jdk17'
+.\build.ps1 -Sdk $sdk -Jdk $jdk -OutputDirectory "$stage\build-replay"
+Get-FileHash "$stage\build-replay\LifeLab-v0.2.0-android.apk" -Algorithm SHA256
+$env:JAVA_HOME = $jdk
+& "$sdk\build-tools\36.0.0\apksigner.bat" verify --verbose --print-certs "$stage\build-replay\LifeLab-v0.2.0-android.apk"
+node --test tests/model.cjs tests/mcp-probe.test.cjs tests/mcp-stdio.test.cjs
 ```
-构建脚本默认生成本机个人测试 keystore，务必仅私下保存；正式发布需另行管理签名。可通过 LIFELAB_KEYSTORE、LIFELAB_KEY_ALIAS、LIFELAB_KEY_PASS 指定测试/自有密钥。不要把正式密钥、口令、健康数据添加到代码仓库。
 
-## 验收证据（2026-12-24）
-- `node tests/model.cjs`：9 组模型测试通过。
-- `node tests/ui.cjs`：12 组 Chromium 159 手机视口（390×844）测试通过；需要 npm playwright（PATH 或 PLAYWRIGHT_PATH）及可用 Chromium（CHROMIUM_PATH），截图与日志见 tests/ 和 test-log.txt。使用模拟数据、浏览器 localStorage 替代 Android bridge。真实 Android 的 WebView、文件选择、私有文件持久化、系统返回与附件查看器没有在真机运行验证。
-- Android API 35 下完成资源编译、Java 编译、DEX 生成、zipalign、APK 签名，apksigner v2/v3 验证成功，aapt2 检查包名、版本、min/target API，无 uses-permission 声明。编译有 Android 系统栏 API 弃用警告，后续处理。
-- 交付前修复了页面全局 top 命名冲突会导致空白的问题，复跑 UI 测试通过。
-- 真机验收：安装启动并飞行模式；写笔记/嵌套目录/附件，关闭后重开；记录状态、勾选待办；建立实验、添加数据和修改计划；切换配色字体语言；导出备份、还原模拟数据；检查 Android 返回键、键盘、状态/导航栏、PDF 打开。失败时记录截图、机型、Android 与 WebView 版本，不提交真实隐私数据。
+编译和签名用的工具版本可通过 `-BuildTools` 和 `-CompileSdk` 指定。已存在同名 APK 的输出目录会被拒绝。Android 运行时没有 INTERNET 权限，WebView 禁用网络请求。
 
-## 后续
-真机验证后迭代；增进医疗档案独立授权、应用锁、加密备份/存储、删除恢复、Markdown 渲染与导入导出、更多语言、可访问性、数据容量；MCP 设计先评估授权和移动端连接方式；iOS 与商店分发、地区合规、正式签名和跨设备测试单独安排。当前未建立代码仓库、没有对外发布。
+浏览器回归使用 Edge 和仅安装在当前测试目录的 Playwright Core。截图保存于运行时指定的位置。
+
+```powershell
+$env:PLAYWRIGHT_PATH = "$stage\browser-test\node_modules\playwright-core"
+$env:CHROMIUM_PATH = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+$env:LIFELAB_SCREENSHOTS = "$stage\v0.2-test\screenshots"
+node tests/ui.cjs
+```
+
+## vivo X80 Android 13 真机验收
+
+- 在飞行模式下通过系统安装器安装测试包并打开。检查底栏、系统返回和键盘是否挡住输入与保存。
+- 在首页录入一行合成文本并保存。到笔记抽屉的未分类找到它，再补目录、标签和数值属性。验证缩进目录、横滑和搜索。导入测试 PDF，用系统查看器打开。涉及医疗或心理资料的附件会提示确认。
+- 用待办页唯一加号创建任务。验证取消不生成任务、子任务状态比例、主任务状态、过滤和重启持久化。
+- 检查今日状态、实验暂停和计划历史，切换主题、字号和语言。使用合成数据导出、重启、恢复，并比对。
+- 使用旧备份前先核对安装步骤及证书差异。保持原始备份副本。已有数据和调试授权交由设备所有者处理。
+
+## 个人数据与 MCP
+
+本地资料使用应用私有存储，备份没有额外应用级加密，也没有应用锁。敏感标签随目录或记录移动和改名保留。医疗和心理手动 AI 草稿需要分开批准，授权在该次审核后失效。完整备份和外部查看附件都由用户显式发起。
+
+独立 Node 测试验证八个模拟 MCP 工具、stdio 发现和查询、授权过期与撤销、分开限定医疗和心理范围、排除附件、审核及幂等重试。原型只有合成数据，状态存在测试进程内存中，且未加入 APK。手机端运行时、账号和 GPT 到手机的链路待验。当前 OpenAI 客户端公共发布资产未提供 Android 构建。官方文档和发布版见 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) 与 [tunnel-client](https://github.com/openai/tunnel-client/releases/latest)。
