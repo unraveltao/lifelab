@@ -2,6 +2,22 @@
 
 LifeLab 在手机本地管理笔记、待办、状态和观察实验。应用 ID 为 `com.unravel.lifelab`，最低 Android 8（API 26），目标 API 35。此版本是个人测试包，构建采用临时签名。
 
+## 并行安装 LifeLab Test
+
+如果手机已有 LifeLab v0.1，优先测试 **LifeLab Test**。系统桌面显示 **LifeLab Test**，独立包名为 `com.unravel.lifelab.test`。原 LifeLab 继续使用 `com.unravel.lifelab`。两者的应用私有数据库和附件缓存各自独立，使用两套附件 URI。测试包与正式包采用相同的数据格式。
+
+1. 将 `LifeLab-Test-v0.2.0-android.apk` 和 `LifeLab-Test-synthetic-v0.1.json` 复制到手机。用系统文件管理器打开测试 APK，安装后确认桌面同时显示原 LifeLab 和 LifeLab Test。已有的 LifeLab 保留原位。
+2. 在 **LifeLab Test** 的设置中选择 **恢复备份**，导入随附的合成 JSON 并核对预览。打开目录中的「模拟体检」笔记，允许系统查看器打开 `test.txt`，确认它显示 `LifeLab Test synthetic offline attachment.`。可使用飞行模式验证离线行为。
+3. 新建一条纯文字测试笔记，关闭并重新打开 **LifeLab Test**，确认笔记和附件仍在。使用 **导出完整备份** 保存到本机，再导入该合成备份，核对正文、当次新增笔记和附件。导出的测试数据与正式数据分开保管。
+
+并行包使用临时测试证书。后续重建的测试包证书可能不同。保留该 APK 供重复测试。
+
+在 Windows 使用现有 SDK 和 JDK 构建并行包。
+
+```powershell
+.\build.ps1 -Sdk 'E:\70_System\Development\android-sdk' -Jdk 'E:\70_System\Runtimes\jdk17' -OutputDirectory 'E:\40_Workspace\Codex\LifeLab\parallel-replay' -ParallelTest
+```
+
 ## 安装和保留原数据
 
 1. 如手机已有 v0.1，先在旧版打开设置，选择 **导出完整备份**。选择本机存储，将 JSON 复制到安全的位置，核对文件可读且大小合理。备份包含原文和附件，未经额外加密。暂时保留旧 APK 和原始 JSON。

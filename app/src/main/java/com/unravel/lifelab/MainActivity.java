@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
   @JavascriptInterface public void openAttachment(String name,String mime,String data){
    runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");dir.mkdirs();String safe=name.replaceAll("[^A-Za-z0-9_.-]","_").replace("..","_");if(safe.length()>80)safe=safe.substring(safe.length()-80);if(safe.isEmpty())safe="attachment";
     String token=java.util.UUID.randomUUID().toString();File f=new File(dir,token+"_"+safe);byte[] bytes=Base64.decode(data,Base64.DEFAULT);if(bytes.length>8*1024*1024)throw new IOException("too large");try(FileOutputStream o=new FileOutputStream(f)){o.write(bytes);}
-    Uri uri=Uri.parse("content://com.unravel.lifelab.attachments/"+Uri.encode(f.getName()));
+    Uri uri=new Uri.Builder().scheme("content").authority(getPackageName()+".attachments").appendPath(f.getName()).build();
     Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,mime);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(i,"Open attachment"));
    }catch(Exception e){callback("error","没有可用的文件查看器 / No viewer available");}});
   }

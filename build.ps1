@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$Source = $PSScriptRoot,
     [string]$BuildTools = '36.0.0',
-    [string]$CompileSdk = '36'
+    [string]$CompileSdk = '36',
+    [switch]$ParallelTest
 )
 $ErrorActionPreference = 'Stop'
 function Invoke-Checked($Executable, [string[]]$Arguments) {
@@ -18,7 +19,8 @@ $bin = Join-Path $Jdk 'bin'
 $src = Join-Path $Source 'app/src/main'
 $manifest = Join-Path $src 'AndroidManifest.xml'
 [xml]$xml = Get-Content -LiteralPath $manifest -Raw
-$version = $xml.DocumentElement.GetAttribute('versionName', 'http://schemas.android.com/apk/res/android')
+$androidNamespace = 'http://schemas.android.com/apk/res/android'
+$version = $xml.DocumentElement.GetAttribute('versionName', $androidNamespace)
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected APK version' }
 $work = Join-Path $OutputDirectory ("work-" + [Guid]::NewGuid().ToString('N'))
 $classes = Join-Path $work 'classes'
@@ -27,8 +29,20 @@ New-Item -ItemType Directory -Path $classes,$dex -Force | Out-Null
 $res = Join-Path $work 'res.zip'
 $base = Join-Path $work 'base.apk'
 $aligned = Join-Path $work 'aligned.apk'
-$target = Join-Path $OutputDirectory "LifeLab-v$version-android.apk"
+$artifactName = if ($ParallelTest) { "LifeLab-Test-v$version-android.apk" } else { "LifeLab-v$version-android.apk" }
+$target = Join-Path $OutputDirectory $artifactName
 if (Test-Path -LiteralPath $target) { throw "APK already exists at $target" }
+
+if ($ParallelTest) {
+    $application = $xml.DocumentElement.application
+    $package = $xml.DocumentElement.GetAttribute('package')
+    $testPackage = "$package.test"
+    $xml.DocumentElement.SetAttribute('package', $testPackage)
+    $application.SetAttribute('label', $androidNamespace, 'LifeLab Test') | Out-Null
+    $application.provider.SetAttribute('authorities', $androidNamespace, "$testPackage.attachments") | Out-Null
+    $manifest = Join-Path $work 'AndroidManifest.xml'
+    $xml.Save($manifest)
+}
 $aapt2 = Join-Path $tools 'aapt2.exe'
 $zipalign = Join-Path $tools 'zipalign.exe'
 $apksigner = Join-Path $tools 'apksigner.bat'
