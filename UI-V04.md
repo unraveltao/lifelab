@@ -1,6 +1,6 @@
 # LifeLab UI Test v0.3.0
 
-本包实现 Engineering Space V0.4 定稿，覆盖 LL-01 至 LL-06。本轮应用版本为 0.3.0，数据库格式为 3。Android 安装包仅供本机交付后的个人试用。
+本包实现 Engineering Space V0.4 定稿，覆盖 LL-01 至 LL-06。本轮应用版本为 0.3.0，数据库格式为 3。Android 安装包通过本私有仓库的测试版本提供。
 
 ## 安装与回退
 
@@ -22,7 +22,9 @@
 Windows 使用 JDK 17、Android SDK 平台 36、Build Tools 36.0.0 和 Python，从本工作树根目录执行。
 
 ```powershell
-.\build.ps1 -Sdk 'E:\70_System\Development\android-sdk' -Jdk 'E:\70_System\Runtimes\jdk17' -OutputDirectory 'E:\40_Workspace\Codex\LifeLab\ui-v04-replay' -ParallelTest
+$sdk = 'C:\path\to\Android\Sdk'
+$jdk = 'C:\path\to\jdk-17'
+.\build.ps1 -Sdk $sdk -Jdk $jdk -OutputDirectory (Join-Path $PWD 'build/ui-test') -ParallelTest
 node --test tests/model.cjs
 ```
 
@@ -31,7 +33,7 @@ node --test tests/model.cjs
 ## 验收范围
 
 - 基线包 v0.2.0 对应源码提交 `1f33ba4`。其签名和原 APK SHA-256 已复核，复跑了 6 组原版手机视口回归。上轮真机已验证安装、正文与待办持久化、v0.2 合成恢复和系统附件查看。原样 v0.1 安卓恢复及完整 JSON 导出仍缺独立真机证据。
-- 新版 APK 已真实构建并通过 v2/v3 签名、权限和附件 provider 核验。APK 内 WebView 资产与源码逐字节一致。9 项模型测试和 8 组离线 Chromium 手机视口回归已通过；备份往返、旧格式迁移、失败保护、附件拒绝／允许、1 万与 5 万字符、状态／进度独立和手势均用合成资料覆盖。
+- 新版 APK 已真实构建并通过 v2/v3 签名、权限和附件 provider 核验。APK 内 WebView 资产与源码逐字节一致。9 项模型测试和 8 组离线 Chromium 手机视口回归已通过，另通过 Markdown 导入导出及 PNG／PDF 附件字节核对；备份往返、旧格式迁移、失败保护、附件拒绝／允许、1 万与 5 万字符、状态／进度独立和手势均用合成资料覆盖。
 - 新版未在 vivo X80 安装或运行。四联图和短视频来自桌面 Chromium 的手机视口。需用户在手机上复查安装、手势和系统返回、键盘、后台切换保存、Android 系统文件选择器和附件，以及 v0.1/v0.2 原样备份恢复后冷启动。GPT 到手机 MCP 未接通，本轮无改动。
 
 ## 建议的真机验收顺序
