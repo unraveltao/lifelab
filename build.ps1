@@ -36,9 +36,9 @@ if (Test-Path -LiteralPath $target) { throw "APK already exists at $target" }
 if ($ParallelTest) {
     $application = $xml.DocumentElement.application
     $package = $xml.DocumentElement.GetAttribute('package')
-    $testPackage = "$package.test"
+    $testPackage = "$package.test.ui"
     $xml.DocumentElement.SetAttribute('package', $testPackage)
-    $application.SetAttribute('label', $androidNamespace, 'LifeLab Test') | Out-Null
+    $application.SetAttribute('label', $androidNamespace, 'LifeLab UI Test') | Out-Null
     $application.provider.SetAttribute('authorities', $androidNamespace, "$testPackage.attachments") | Out-Null
     $manifest = Join-Path $work 'AndroidManifest.xml'
     $xml.Save($manifest)

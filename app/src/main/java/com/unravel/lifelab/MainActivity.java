@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
   }
   private byte[] validatedBytes(String data) throws Exception {
    byte[] bytes=data.getBytes(StandardCharsets.UTF_8);
-   if(bytes.length>MAX || new JSONObject(data).getInt("version")!=2) throw new IOException("Invalid database");
+   if(bytes.length>MAX || new JSONObject(data).getInt("version")!=3) throw new IOException("Invalid database");
    return bytes;
   }
   @JavascriptInterface public synchronized boolean save(String data){
@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
   @JavascriptInterface public synchronized boolean saveWithBackup(String expected,String data,String operation){
    try {
     final String fileName;
-    if ("migration".equals(operation)) fileName="lifelab-v1-before-migration.json";
+    if ("migration".equals(operation)) fileName="lifelab-before-v3-migration.json";
     else if ("restore".equals(operation)) fileName="lifelab-before-restore.json";
     else return false;
     byte[] next=validatedBytes(data);
@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
     return write(store,next);
    } catch(Exception e) { return false; }
   }
-  @JavascriptInterface public void exportFile(String name,String data){runOnUiThread(()->{pendingExport=data;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");i.putExtra(Intent.EXTRA_TITLE,name.replaceAll("[^A-Za-z0-9_.-]","_"));try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingExport=null;callback("error","无法打开文件选择器 / File picker unavailable");}});}
+  @JavascriptInterface public void exportFile(String name,String data){runOnUiThread(()->{pendingExport=data;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(name.endsWith(".md")?"text/markdown":"application/json");i.putExtra(Intent.EXTRA_TITLE,name.replaceAll("[^A-Za-z0-9_.-]","_"));try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingExport=null;callback("error","无法打开文件选择器 / File picker unavailable");}});}
   @JavascriptInterface public void importFile(){runOnUiThread(()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{startActivityForResult(i,IMPORT);}catch(Exception e){callback("error","无法打开文件选择器 / File picker unavailable");}});}
   @JavascriptInterface public void openAttachment(String name,String mime,String data){
    runOnUiThread(()->{try{File dir=new File(getCacheDir(),"shared");dir.mkdirs();String safe=name.replaceAll("[^A-Za-z0-9_.-]","_").replace("..","_");if(safe.length()>80)safe=safe.substring(safe.length()-80);if(safe.isEmpty())safe="attachment";
@@ -113,6 +113,10 @@ public class MainActivity extends Activity {
   if(req==FILE){if(chooser!=null){Uri[] files=null;if(res==RESULT_OK&&i!=null){ClipData clip=i.getClipData();if(clip!=null){files=new Uri[clip.getItemCount()];for(int j=0;j<files.length;j++)files[j]=clip.getItemAt(j).getUri();}else if(i.getData()!=null)files=new Uri[]{i.getData()};}chooser.onReceiveValue(files);chooser=null;}return;}
   if(req==IMPORT&&res==RESULT_OK&&i!=null){try{callback("import",new String(readLimited(getContentResolver().openInputStream(i.getData()),MAX),StandardCharsets.UTF_8));}catch(Exception e){callback("error","文件无法读取或过大 / Invalid or oversized file");}}
   if(req==EXPORT){String data=pendingExport;pendingExport=null;if(res==RESULT_OK&&i!=null&&data!=null){try(OutputStream out=getContentResolver().openOutputStream(i.getData())){out.write(data.getBytes(StandardCharsets.UTF_8));callback("exported","OK");}catch(Exception e){callback("error","导出失败 / Export failed");}}}
+ }
+ @Override protected void onPause(){
+  if(web!=null)web.evaluateJavascript("window.flushEditors && window.flushEditors()",null);
+  super.onPause();
  }
  @Override public void onBackPressed(){
   web.evaluateJavascript("window.appBack ? window.appBack() : false", handled -> {

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 : "${ANDROID_JAR:?Set ANDROID_JAR to Android API 35 android.jar}"
 : "${BUILD_TOOLS:?Set BUILD_TOOLS to Android build-tools directory}"
 : "${ECJ_JAR:?Set ECJ_JAR to Eclipse compiler jar}"
-out="${1:-build/LifeLab-v0.2.0-android.apk}"
+out="${1:-build/LifeLab-v0.3.0-android.apk}"
 mkdir -p build/classes build/dex "$(dirname "$out")"
 rm -rf build/classes build/dex
 mkdir -p build/classes build/dex

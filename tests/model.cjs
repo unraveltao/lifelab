@@ -7,7 +7,7 @@ const {fixture}=require('./fixture.cjs');
 const migrated=()=>M.parse(JSON.stringify(fixture()));
 test('fresh uses a versioned schema, six default folders and no synthetic user data',()=>{
  const db=M.fresh();
- assert.equal(db.version,2);
+ assert.equal(db.version,3);
  assert.equal(db.folders.length,6);
  assert.deepEqual([...db.notes,...db.records,...db.tasks,...db.experiments],[]);
  assert.deepEqual(M.validate(db),db);
@@ -93,4 +93,35 @@ test('safe attachment types, ratings, theme families and experimental history re
  const lab=M.updatePlan(d.experiments[0],'new','reason');
  assert.equal(lab.history.at(-1).plan,'示例计划');
  for(const theme of M.themes)for(const font of M.fonts)for(const lang of ['zh','en','system'])M.validate({...d,settings:{...d.settings,theme,font,lang}});
+});
+
+
+test('v2 migration preserves arbitrary list IDs, scopes, dates, links and maps old importance to star',()=>{
+ const d=migrated();
+ const previous={...d,version:2,tasks:d.tasks.map(t=>({...t,list:'all',important:true,scopes:['medical']}))};
+ delete previous.taskLists;
+ for(const task of previous.tasks){delete task.favorite;delete task.deadline;delete task.plannedTime;delete task.deadlineTime}
+ const v3=M.parse('\uFEFF'+JSON.stringify(previous));
+ assert.equal(v3.version,3);
+ assert(v3.taskLists.some(l=>l.id==='all'));
+ assert.equal(v3.tasks[0].list,'all');
+ assert.equal(v3.tasks[0].favorite,true);
+ assert.deepEqual(v3.tasks[0].scopes,['medical']);
+ assert.equal(v3.tasks[0].noteId,previous.tasks[0].noteId);
+ assert.deepEqual(v3.notes,previous.notes);
+ assert.deepEqual(v3.experiments,previous.experiments);
+});
+test('v3 allows long docs and separate task schedule and deadline with valid references',()=>{
+ const d=migrated(),t=d.tasks[0];
+ const body='长文'.repeat(75000);
+ d.notes[0].body=body;t.body=body;
+ Object.assign(t,{due:'2026-12-24',plannedTime:'10:15',deadline:'2026-12-27',deadlineTime:'21:05'});
+ assert.equal(M.parse(JSON.stringify(d)).notes[0].body,body);
+ const saved=M.parse(JSON.stringify(d)).tasks[0];
+ assert.equal(saved.body,body);assert.equal(saved.deadline,'2026-12-27');assert.equal(saved.plannedTime,'10:15');
+ for(const patch of [{deadline:'2026-02-30'},{plannedTime:'24:30'},{list:'missing'}]){
+  const invalid={...d,tasks:[{...t,...patch}]};
+  assert.throws(()=>M.validate(invalid),/invalid-task/);
+ }
+ assert.throws(()=>M.validate({...d,taskLists:[...d.taskLists,d.taskLists[0]]}),/invalid-task-lists/);
 });

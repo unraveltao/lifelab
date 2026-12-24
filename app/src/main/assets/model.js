@@ -71,7 +71,21 @@
    };
  }
 
- function fresh() { return initialize(); }
+ const version = 3;
+ const maxBytes = 48*1024*1024;
+ const listColors = folderColors;
+ const listIcons = ['folder','book','sun','code','fitness','coins','inbox','heart','clock','lab'];
+ function migrateV2(old) {
+   const ids = new Set(['inbox',...categories,...old.tasks.map(t=>t.list)]);
+   const taskLists = [...ids].map((id,order)=>({
+     id, name: id==='inbox'||categories.includes(id)?'':id.slice(0,100), color:categories.includes(id)?id:'body',
+     icon:id==='inbox'?'inbox':'folder', order,
+   }));
+   return {...old,version,taskLists,tasks:old.tasks.map(t=>({...t,
+     favorite:t.favorite??t.important, deadline:t.deadline??'', plannedTime:t.plannedTime??'', deadlineTime:t.deadlineTime??'',
+   }))};
+ }
+ function fresh() { return migrateV2(initialize()); }
 
  function folderScopes(folders,id) {
    let current = folders.find(f => f.id === id);
@@ -93,7 +107,7 @@
  }
 
  function validate(d) {
-   if (!isObj(d) || d.version !== 2) throw new Error('invalid-version');
+   if (!isObj(d) || ![2,version].includes(d.version)) throw new Error('invalid-version');
    validateLegacy({...d,version:1,notes:[],folders:[],tasks:[]});
    for (const key of ['folders','notes','tasks','propertyDefinitions']) {
      if (!Array.isArray(d[key]) || d[key].length > 50000) throw new Error('invalid-collection');
@@ -124,7 +138,7 @@
    }
    const noteIds = new Set(d.notes.map(n => n.id));
    for (const n of d.notes) {
-     if (!basic(n) || !isText(n.title,300) || !isText(n.body) || !isText(n.created,40) ||
+     if (!basic(n) || !isText(n.title,300) || typeof n.body!=='string' || !isText(n.created,40) ||
          ![null,...categories].includes(n.category) || !(n.folder === null || fm.has(n.folder)) ||
          !Array.isArray(n.attachments) || !n.attachments.every(validAttachment) ||
          !sourceTypes.includes(n.source) || !stringList(n.tags) || !isObj(n.properties) ||
@@ -135,10 +149,16 @@
        if (!p || !validProperty(p,value,noteIds)) throw new Error('invalid-property-value');
      }
    }
+   const taskLists=d.version===version?d.taskLists:null;
+   if(d.version===version && (!Array.isArray(taskLists)||taskLists.length>50000||
+      !taskLists.every(l=>isObj(l)&&isId(l.id)&&isText(l.name,100)&&listColors.includes(l.color)&&listIcons.includes(l.icon)&&Number.isSafeInteger(l.order))||
+      !unique(taskLists.map(l=>l.id))||!taskLists.some(l=>l.id==='inbox')))throw new Error('invalid-task-lists');
+   const listIds=new Set(taskLists?.map(l=>l.id));
    for (const t of d.tasks) {
      if (!basic(t) || !isText(t.title,300) || ![null,...categories].includes(t.category) ||
          !(t.due === '' || isText(t.due,20)) || !taskStatuses.includes(t.status) || t.done !== (t.status === 'done') ||
-         !isText(t.summary,300) || !isText(t.body) || typeof t.important !== 'boolean' || !isId(t.list) ||
+         (d.version===version ? typeof t.summary!=='string' || typeof t.body!=='string' || !listIds.has(t.list) || typeof t.favorite!=='boolean' || ![t.deadline].every(v=>v===''||validDate(v)) || ![t.plannedTime,t.deadlineTime].every(v=>v===''||/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)) : !isText(t.summary,300)||!isText(t.body)) ||
+         typeof t.important !== 'boolean' || !isId(t.list) ||
          !scopeList(t.scopes) || !Array.isArray(t.subtasks) || t.subtasks.length > 1000 ||
          !t.subtasks.every(s => isObj(s) && isId(s.id) && isText(s.title,300) && s.title.trim() && typeof s.done === 'boolean') ||
          !unique(t.subtasks.map(s => s.id))) throw new Error('invalid-task');
@@ -161,8 +181,9 @@
  }
 
  function parse(s) {
-   const raw = JSON.parse(s);
-   if (raw?.version === 1) return validate(initialize(validateLegacy(raw)));
+   const raw = JSON.parse(s.replace(/^\uFEFF/,''));
+   if (raw?.version === 1) return validate(migrateV2(validate(initialize(validateLegacy(raw)))));
+   if (raw?.version === 2) return validate(migrateV2(validate(raw)));
    return validate(raw);
  }
  function stateWith(current,key,value) { return validate({...current,[key]:value}); }
@@ -173,7 +194,7 @@
  }
  function createTask(title,category=null,due='',list='inbox') {
    return {id:uid(),date:now(),title,category,due,list,done:false,status:'todo',
-     summary:'',body:'',important:false,subtasks:[],scopes:topicScope(category)};
+     summary:'',body:'',important:false,favorite:false,deadline:'',plannedTime:'',deadlineTime:'',subtasks:[],scopes:topicScope(category)};
  }
  function withStatus(task,status) { return {...task,status,done:status === 'done'}; }
 
@@ -182,5 +203,5 @@
  function observation(value,note,source='self'){if(!finite(value))throw new Error('invalid-value');return {id:uid(),date:now(),value,note,source}}
  function updatePlan(e,plan,reason){return {...e,plan,history:[...e.history,{date:now(),plan:e.plan,reason}]}}
  function recentRecords(records,today=dateKey()){return records.filter(r=>dateKey(new Date(r.date))===today).sort((a,b)=>b.date.localeCompare(a.date))}
- return {categories,themes,fonts,uid,now,dateKey,fresh,validate,parse,stateWith,createNote,createRecord,createTask,createExperiment,observation,updatePlan,recentRecords,validAttachment,taskStatuses,withStatus,scopes,topicScope,mergeScopes,folderScopes,descendants,folderIcons,folderColors,sourceTypes,propertyTypes,validProperty};
+ return {version,maxBytes,listColors,listIcons,categories,themes,fonts,uid,now,dateKey,fresh,validate,parse,stateWith,createNote,createRecord,createTask,createExperiment,observation,updatePlan,recentRecords,validAttachment,taskStatuses,withStatus,scopes,topicScope,mergeScopes,folderScopes,descendants,folderIcons,folderColors,sourceTypes,propertyTypes,validProperty};
 });

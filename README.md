@@ -1,3 +1,7 @@
+# LifeLab
+
+[新版 LifeLab UI Test v0.3.0 安装与验收](UI-V04.md)
+
 # LifeLab Android 0.2.0
 
 LifeLab 在手机本地管理笔记、待办、状态和观察实验。应用 ID 为 `com.unravel.lifelab`，最低 Android 8（API 26），目标 API 35。此版本是个人测试包，构建采用临时签名。
