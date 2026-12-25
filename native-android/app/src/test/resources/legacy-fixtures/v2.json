@@ -1,0 +1,203 @@
+{
+  "version": 2,
+  "settings": {
+    "theme": "meadow",
+    "font": "system",
+    "size": "normal",
+    "lang": "zh",
+    "name": ""
+  },
+  "folders": [
+    {
+      "id": "topic-body",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "body",
+      "parent": null,
+      "defaultTopic": "body",
+      "color": "body",
+      "icon": "folder",
+      "order": 0,
+      "scopes": []
+    },
+    {
+      "id": "topic-mind",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "mind",
+      "parent": null,
+      "defaultTopic": "mind",
+      "color": "mind",
+      "icon": "folder",
+      "order": 1,
+      "scopes": [
+        "mental"
+      ]
+    },
+    {
+      "id": "topic-fitness",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "fitness",
+      "parent": null,
+      "defaultTopic": "fitness",
+      "color": "fitness",
+      "icon": "folder",
+      "order": 2,
+      "scopes": []
+    },
+    {
+      "id": "topic-nutrition",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "nutrition",
+      "parent": null,
+      "defaultTopic": "nutrition",
+      "color": "nutrition",
+      "icon": "folder",
+      "order": 3,
+      "scopes": []
+    },
+    {
+      "id": "topic-sleep",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "sleep",
+      "parent": null,
+      "defaultTopic": "sleep",
+      "color": "sleep",
+      "icon": "folder",
+      "order": 4,
+      "scopes": []
+    },
+    {
+      "id": "topic-medical",
+      "date": "1970-01-01T00:00:00.000Z",
+      "name": "",
+      "category": "medical",
+      "parent": null,
+      "defaultTopic": "medical",
+      "color": "medical",
+      "icon": "folder",
+      "order": 5,
+      "scopes": [
+        "medical"
+      ]
+    },
+    {
+      "id": "medical-folder",
+      "category": "medical",
+      "name": "模拟档案",
+      "date": "2026-12-24T00:00:00.000Z",
+      "parent": "topic-medical",
+      "order": 0,
+      "color": "medical",
+      "icon": "folder",
+      "scopes": [
+        "medical"
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "id": "legacy-medical",
+      "category": "medical",
+      "folder": "medical-folder",
+      "title": "模拟体检",
+      "body": "模拟原文\n第二行",
+      "date": "2026-12-24T00:00:00.000Z",
+      "attachments": [
+        {
+          "name": "test.txt",
+          "mime": "text/plain",
+          "data": "YQ=="
+        }
+      ],
+      "origin": "fixture",
+      "created": "2026-12-24T00:00:00.000Z",
+      "source": "unspecified",
+      "tags": [],
+      "properties": {},
+      "favorite": false,
+      "scopes": [
+        "medical"
+      ]
+    },
+    {
+      "id": "legacy-free",
+      "category": "body",
+      "folder": "topic-body",
+      "title": "旧笔记",
+      "body": "示例",
+      "date": "2026-12-24T00:00:00.000Z",
+      "attachments": [],
+      "created": "2026-12-24T00:00:00.000Z",
+      "source": "unspecified",
+      "tags": [],
+      "properties": {},
+      "favorite": false,
+      "scopes": []
+    }
+  ],
+  "records": [
+    {
+      "id": "record-1",
+      "category": "mind",
+      "text": "模拟心理观察",
+      "date": "2026-12-24T00:00:00.000Z",
+      "metrics": {
+        "mood": 0
+      },
+      "source": "self"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-1",
+      "category": "fitness",
+      "title": "模拟任务",
+      "due": "",
+      "date": "2026-12-24T00:00:00.000Z",
+      "done": true,
+      "noteId": "legacy-free",
+      "status": "done",
+      "summary": "",
+      "body": "",
+      "important": true,
+      "subtasks": [],
+      "list": "all",
+      "scopes": [
+        "medical"
+      ]
+    }
+  ],
+  "experiments": [
+    {
+      "id": "lab-1",
+      "title": "模拟实验",
+      "question": "观察活动",
+      "plan": "示例计划",
+      "metric": "活动时长",
+      "unit": "分钟",
+      "date": "2026-12-24T00:00:00.000Z",
+      "status": "paused",
+      "observations": [
+        {
+          "id": "obs-1",
+          "date": "2026-12-24T00:00:00.000Z",
+          "value": 0,
+          "note": "模拟",
+          "source": "self"
+        }
+      ],
+      "history": [
+        {
+          "date": "2026-12-24T00:00:00.000Z",
+          "plan": "旧计划",
+          "reason": "调整"
+        }
+      ]
+    }
+  ],
+  "propertyDefinitions": []
+}

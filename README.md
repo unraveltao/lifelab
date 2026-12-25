@@ -1,5 +1,10 @@
 # LifeLab
 
+## Native Preview 0.4.0-native-preview.1
+
+See the [native preview guide](native-android/PREVIEW.md) for the new Kotlin/Compose/Room build, installation, acceptance checklist and limitations. The previous Java/WebView release and instructions below are preserved.
+
+
 LifeLab 是一个离线优先的 Android 笔记、待办和观察实验应用。项目使用 Java Activity、本地 WebView 和应用私有存储。
 
 ## 下载测试包
