@@ -32,7 +32,7 @@ class TaskRepository(private val db: LifeDatabase) {
             val savedId = if (task.id == 0L) {
                 taskDao.insert(normalizedTask.copy(title = trimmedTitle))
             } else {
-                taskDao.update(normalizedTask.copy(title = trimmedTitle))
+                check(taskDao.updateEditedContent(task.id, trimmedTitle, normalizedTask.summary, normalizedTask.body, normalizedTask.starred) == 1) { "Task is unavailable." }
                 task.id
             }
 

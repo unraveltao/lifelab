@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -200,13 +201,13 @@ fun TasksCollectionScreen(
         return lists.firstOrNull { it.id == id }
     }
 
-    fun updateTask(task: Task, transform: (Task) -> Task) {
+    fun updateTask(task: Task, mutate: suspend () -> Int) {
         if (task.id in updatingTaskIds) return
         updatingTaskIds = updatingTaskIds + task.id
         errorMessage = null
         scope.launch {
             try {
-                dao.update(transform(task))
+                check(mutate() == 1) { "Task is unavailable." }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -308,10 +309,10 @@ fun TasksCollectionScreen(
                             enabled = task.id !in updatingTaskIds,
                             onOpen = { onOpen(task) },
                             onStatusSelect = { newStatus ->
-                                updateTask(task) { it.copy(status = newStatus) }
+                                updateTask(task) { dao.setStatus(task.id, newStatus) }
                             },
                             onToggleStar = {
-                                updateTask(task) { it.copy(starred = !it.starred) }
+                                updateTask(task) { dao.toggleStar(task.id) }
                             },
                         )
                     }
@@ -575,11 +576,11 @@ private fun TaskRow(
             onClick = onToggleStar,
             enabled = enabled,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.semantics {
+            modifier = Modifier.size(48.dp).semantics {
                 contentDescription = if (task.starred) "Unstar task" else "Star task"
             },
         ) {
-            Text(if (task.starred) "★" else "☆")
+            FavoriteGlyph(starred = task.starred)
         }
     }
 }

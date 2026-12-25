@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -155,12 +156,7 @@ fun NotesCollectionScreen(
         errorMessage = null
         scope.launch {
             try {
-                dao.update(
-                    note.copy(
-                        starred = !note.starred,
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                )
+                check(dao.toggleStar(note.id, System.currentTimeMillis()) == 1) { "Note is unavailable." }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -500,11 +496,11 @@ private fun NoteRow(
         TextButton(
             onClick = onToggleStar,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.semantics {
+            modifier = Modifier.size(48.dp).semantics {
                 contentDescription = if (note.starred) "Unstar note" else "Star note"
             },
         ) {
-            Text(if (note.starred) "★" else "☆")
+            FavoriteGlyph(starred = note.starred)
         }
     }
 }

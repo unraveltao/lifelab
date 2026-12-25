@@ -1,6 +1,20 @@
 package com.unravel.lifelab.nativeapp
 
 import android.os.Bundle
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Snackbar
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Spacer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -75,6 +89,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class CollectionMoveRequest(val kind: CollectionRecordKind, val recordId: Long, val expected: String?)
+
 private enum class Tab(val title: String) {
     TODAY("Overview"),
     NOTES("Notes"),
@@ -101,6 +117,11 @@ private fun LifeLabApp(
         .collectAsStateWithLifecycle(initialValue = null)
     var selectedTaskKey by rememberSaveable { mutableStateOf("all") }
     val taskRepository = remember { TaskRepository(db) }
+    val moveCoordinator = remember(db) { db.collectionMoveCoordinator() }
+    val moveSnackbar = remember { SnackbarHostState() }
+    var moveRequest by remember { mutableStateOf<CollectionMoveRequest?>(null) }
+    var moveBusy by remember { mutableStateOf(false) }
+    var moveError by remember { mutableStateOf<String?>(null) }
     val fileRepository = remember { StoredFileRepository(db) }
     var noteEditor by remember { mutableStateOf<Note?>(null) }
     var noteError by remember { mutableStateOf<String?>(null) }
@@ -113,6 +134,9 @@ private fun LifeLabApp(
     var taskLoading by remember { mutableStateOf(false) }
     var taskOpenRequestId by remember { mutableStateOf(0) }
     var taskSaving by remember { mutableStateOf(false) }
+    var quickTaskDraft by remember { mutableStateOf<Task?>(null) }
+    var quickTaskSaving by remember { mutableStateOf(false) }
+    var quickTaskError by remember { mutableStateOf<String?>(null) }
     var legacyBackupOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var legacyBackupFromSettings by rememberSaveable { mutableStateOf(false) }
@@ -174,20 +198,17 @@ private fun LifeLabApp(
     }
 
     fun quickTask() {
+        if (quickTaskDraft != null || quickTaskSaving) return
         val key = if (tab == Tab.TASKS) selectedTaskKey else "inbox"
-        val list = key.takeIf { it.startsWith("list:") }?.removePrefix("list:")
-        val validList = list?.takeIf { id -> taskLists?.any { it.id == id } == true }
-        if (key != selectedTaskKey || (list != null && validList == null)) selectedTaskKey = "inbox"
+        val draft = QuickTaskLogic.newDraft(key, taskLists, LocalDate.now())
+        selectedTaskKey = QuickTaskLogic.selectedKey(key, draft)
         selectTab(Tab.TASKS)
         taskOpenRequestId++
         taskLoading = false
-        taskSaving = false
-        openTask(Task(
-            title = "",
-            starred = key == "starred",
-            plannedDate = if (key == "today") LocalDate.now().toString() else null,
-            listId = validList
-        ))
+        taskLoadError = null
+        taskLoadErrorTask = null
+        quickTaskError = null
+        quickTaskDraft = draft
     }
 
     fun openFiles(import: Boolean) {
@@ -199,13 +220,117 @@ private fun LifeLabApp(
         filesOpen = true
     }
 
+    fun openCollectionMove(kind: CollectionRecordKind, id: Long, expected: String?) {
+        if (id <= 0L || moveBusy || moveRequest != null) return
+        moveError = null
+        moveRequest = CollectionMoveRequest(kind, id, expected)
+    }
+
+    fun navigateAfterMove(kind: CollectionRecordKind, target: String?) {
+        when (kind) {
+            CollectionRecordKind.NOTE -> {
+                noteEditor = null
+                noteError = null
+                selectedNoteKey = target?.let { "folder:$it" } ?: "unclassified"
+                selectTab(Tab.NOTES)
+            }
+            CollectionRecordKind.TASK -> {
+                taskEditor = null
+                taskEditorSubtasks = emptyList()
+                taskError = null
+                selectedTaskKey = target?.let { "list:$it" } ?: "inbox"
+                selectTab(Tab.TASKS)
+            }
+        }
+    }
+
+    fun showMoveUndo(token: CollectionMoveToken) {
+        moveSnackbar.currentSnackbarData?.dismiss()
+        scope.launch {
+            if (moveSnackbar.showSnackbar("Moved to collection", actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                val undone = try {
+                    moveCoordinator.undo(token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                if (undone) {
+                    if (token.kind == CollectionRecordKind.NOTE && tab == Tab.NOTES &&
+                        selectedNoteKey == (token.to?.let { "folder:$it" } ?: "unclassified") && noteEditor == null) {
+                        selectedNoteKey = token.from?.let { "folder:$it" } ?: "unclassified"
+                    }
+                    if (token.kind == CollectionRecordKind.TASK && tab == Tab.TASKS &&
+                        selectedTaskKey == (token.to?.let { "list:$it" } ?: "inbox") && taskEditor == null) {
+                        selectedTaskKey = token.from?.let { "list:$it" } ?: "inbox"
+                    }
+                }
+                moveSnackbar.showSnackbar(if (undone) "Move undone" else "Cannot undo: collection or record changed.")
+            }
+        }
+    }
+
+    val moveOverlay: @Composable () -> Unit = {
+        moveRequest?.let { request ->
+            val destinations = when (request.kind) {
+                CollectionRecordKind.NOTE -> noteFolders?.let { folders ->
+                    listOf(MoveDestination(null, "Unclassified")) + folders.map { MoveDestination(it.id, it.name) }
+                }
+                CollectionRecordKind.TASK -> taskLists?.let { lists ->
+                    listOf(MoveDestination(null, "Inbox")) + lists.map { MoveDestination(it.id, it.name) }
+                }
+            }
+            val currentLabel = destinations?.firstOrNull { it.id == request.expected }?.label
+                ?: if (destinations == null) "Loading" else "Unavailable collection"
+            CollectionMoveSheet(
+                currentId = request.expected,
+                currentLabel = currentLabel,
+                destinations = destinations,
+                isMoving = moveBusy,
+                errorMessage = moveError,
+                onCancel = {
+                    if (!moveBusy && moveRequest === request) {
+                        moveRequest = null
+                        moveError = null
+                    }
+                },
+                onMove = move@{ target ->
+                    if (moveBusy || moveRequest !== request || target == request.expected ||
+                        destinations?.any { it.id == target } != true) return@move
+                    moveBusy = true
+                    moveError = null
+                    scope.launch {
+                        try {
+                            when (val result = moveCoordinator.move(request.kind, request.recordId, request.expected, target)) {
+                                is CollectionMoveResult.Moved -> {
+                                    moveRequest = null
+                                    navigateAfterMove(request.kind, target)
+                                    showMoveUndo(result.token)
+                                }
+                                CollectionMoveResult.Unchanged -> moveRequest = null
+                                CollectionMoveResult.Rejected -> moveError = "Collection or record changed. Cancel and reopen it."
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            moveError = "Could not move. No success was confirmed."
+                        } finally {
+                            moveBusy = false
+                        }
+                    }
+                }
+            )
+        }
+    }
+
     noteEditor?.let { editing ->
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             NoteDetailScreen(
                 initial = editing,
                 folders = noteFolders,
                 errorMessage = noteError,
-                isSaving = noteSaving,
+                isSaving = noteSaving || moveBusy,
+                onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.NOTE, editing.id, editing.folderId) }) else null,
                 onDismiss = {
                     if (!noteSaving) {
                         noteEditor = null
@@ -218,7 +343,11 @@ private fun LifeLabApp(
                         noteError = null
                         scope.launch {
                             try {
-                                if (note.id == 0L) noteDao.insert(note) else noteDao.update(note)
+                                if (note.id == 0L) {
+                                    noteDao.insert(note)
+                                } else {
+                                    check(noteDao.updateEditedContent(note.id, note.title, note.body, note.starred, note.updatedAt) == 1) { "Note is unavailable." }
+                                }
                                 noteEditor = null
                                 noteError = null
                             } catch (e: CancellationException) {
@@ -253,6 +382,7 @@ private fun LifeLabApp(
                     }
                 } else null
             )
+            moveOverlay()
         }
         return
     }
@@ -263,7 +393,8 @@ private fun LifeLabApp(
             initialSubtasks = taskEditorSubtasks,
             taskLists = taskLists,
             errorMessage = taskError,
-            isSaving = taskSaving,
+            isSaving = taskSaving || moveBusy,
+            onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.TASK, editing.id, editing.listId) }) else null,
             onDismiss = {
                 if (!taskSaving) {
                     taskEditor = null
@@ -314,6 +445,7 @@ private fun LifeLabApp(
                 }
             } else null
         )
+        moveOverlay()
         return
     }
 
@@ -362,6 +494,19 @@ private fun LifeLabApp(
     }
 
     Scaffold(
+        snackbarHost = {
+            SnackbarHost(moveSnackbar) { data ->
+                Snackbar(
+                    action = {
+                        if (data.visuals.actionLabel != null) {
+                            IconButton(onClick = { data.performAction() }) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "Undo move")
+                            }
+                        }
+                    }
+                ) { Text(data.visuals.message) }
+            }
+        },
         bottomBar = {
             LifeBottomBar(
                 selected = tab.ordinal,
@@ -434,6 +579,45 @@ private fun LifeLabApp(
                 )
             }
         }
+    }
+    quickTaskDraft?.let { draft ->
+        val collectionLabel = draft.listId?.let { id ->
+            taskLists?.firstOrNull { it.id == id }?.name ?: "Unavailable collection"
+        } ?: "Inbox"
+        QuickTaskSheet(
+            collectionLabel = collectionLabel,
+            isSaving = quickTaskSaving,
+            errorMessage = quickTaskError,
+            onDismiss = {
+                if (!quickTaskSaving && quickTaskDraft === draft) {
+                    quickTaskDraft = null
+                    quickTaskError = null
+                }
+            },
+            onSubmit = submit@{ rawTitle ->
+                if (quickTaskSaving || quickTaskDraft !== draft) return@submit
+                val task = try {
+                    QuickTaskLogic.prepareSubmission(draft, rawTitle, taskLists)
+                } catch (e: IllegalArgumentException) {
+                    quickTaskError = e.message ?: "Could not add task."
+                    return@submit
+                }
+                quickTaskSaving = true
+                quickTaskError = null
+                scope.launch {
+                    try {
+                        taskRepository.saveTask(task, emptyList())
+                        quickTaskDraft = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        quickTaskError = "Could not save. Check the collection and try again."
+                    } finally {
+                        quickTaskSaving = false
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -524,12 +708,7 @@ private fun NotesScreen(dao: NoteDao, scope: CoroutineScope, onOpen: (Note) -> U
                         )
                         TextButton(onClick = {
                             scope.launch {
-                                dao.update(
-                                    note.copy(
-                                        starred = !note.starred,
-                                        updatedAt = System.currentTimeMillis()
-                                    )
-                                )
+                                check(dao.toggleStar(note.id, System.currentTimeMillis()) == 1) { "Note is unavailable." }
                             }
                         }) {
                             Text(if (note.starred) "★" else "☆")
@@ -588,7 +767,7 @@ private fun TasksScreen(
                         TextButton(onClick = {
                             scope.launch {
                                 try {
-                                    dao.update(task.copy(starred = !task.starred))
+                                    check(dao.toggleStar(task.id) == 1) { "Task is unavailable." }
                                     actionError = null
                                 } catch (e: CancellationException) {
                                     throw e
@@ -606,9 +785,7 @@ private fun TasksScreen(
                             onSelect = { newStatus ->
                                 scope.launch {
                                     try {
-                                        dao.update(
-                                            task.copy(status = StatusLogic.transition(task.status, newStatus))
-                                        )
+                                        check(dao.setStatus(task.id, StatusLogic.transition(task.status, newStatus)) == 1) { "Task is unavailable." }
                                         actionError = null
                                     } catch (e: CancellationException) {
                                         throw e
@@ -706,7 +883,8 @@ private fun TaskEditorDialog(
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (Task, List<Subtask>) -> Unit,
-    onDelete: (() -> Unit)?
+    onDelete: (() -> Unit)?,
+    onRequestMove: (() -> Unit)? = null
 ) {
     var title by remember(initial.id) { mutableStateOf(initial.title) }
     var summary by remember(initial.id) { mutableStateOf(initial.summary) }
@@ -723,6 +901,7 @@ private fun TaskEditorDialog(
     var localError by remember(initial.id) { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
+    var confirmMoveDirty by remember { mutableStateOf(false) }
     val titleFocus = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(initial.id) {
@@ -762,14 +941,14 @@ private fun TaskEditorDialog(
             localError = "Title is required"
         } else if (subtasks.any { it.title.isBlank() }) {
             localError = "Subtask titles cannot be blank"
-        } else if (listId != null && taskLists != null && taskLists.none { it.id == listId }) {
+        } else if (initial.id == 0L && listId != null && taskLists != null && taskLists.none { it.id == listId }) {
             localError = "Selected list is unavailable. Choose Inbox or another list."
         } else {
             localError = null
             onSave(
                 initial.copy(
                     title = trimmedTitle,
-                    summary = summary.trim(),
+                    summary = summary,
                     body = body,
                     starred = starred,
                     status = status,
@@ -814,16 +993,58 @@ private fun TaskEditorDialog(
 
     TaskDetailLayout(
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { requestBack() }, enabled = !isSaving) { Text("Back") }
-                Text(
-                    if (initial.id == 0L) "New task" else "Edit task",
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
+            var menuExpanded by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { requestBack() }, enabled = !isSaving) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
                     onClick = { starred = !starred },
+                    enabled = !isSaving,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (starred) "Unstar" else "Star"
+                    }
+                ) { FavoriteGlyph(starred = starred) }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }, enabled = !isSaving) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded && !isSaving,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Cancel edits") },
+                            enabled = !isSaving,
+                            onClick = {
+                                menuExpanded = false
+                                requestLeave()
+                            }
+                        )
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                enabled = !isSaving,
+                                onClick = {
+                                    menuExpanded = false
+                                    confirmDelete = true
+                                }
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        if (dirty || initial.id == 0L) saveDraft() else onDismiss()
+                    },
                     enabled = !isSaving
-                ) { Text(if (starred) "★" else "☆") }
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = "Save")
+                }
             }
         },
         text = {
@@ -833,20 +1054,37 @@ private fun TaskEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
+                androidx.compose.foundation.text.BasicTextField(
                     value = title,
                     onValueChange = {
                         title = it
                         localError = null
                     },
-                    label = { Text("Title *") },
                     enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth().focusRequester(titleFocus)
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusRequester(titleFocus),
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (title.isEmpty()) {
+                                Text(
+                                    text = "Untitled",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
                 )
                 Box {
                     TextButton(
-                        onClick = { listMenuExpanded = true },
-                        enabled = taskLists != null && !isSaving
+                        onClick = {
+                            if (initial.id == 0L) listMenuExpanded = true
+                            else if (dirty) confirmMoveDirty = true
+                            else onRequestMove?.invoke()
+                        },
+                        enabled = taskLists != null && !isSaving && (initial.id == 0L || onRequestMove != null)
                     ) {
                         Text(
                             when {
@@ -858,7 +1096,7 @@ private fun TaskEditorDialog(
                         )
                     }
                     DropdownMenu(
-                        expanded = listMenuExpanded,
+                        expanded = initial.id == 0L && listMenuExpanded,
                         onDismissRequest = { listMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
@@ -890,73 +1128,64 @@ private fun TaskEditorDialog(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusSelector(
-                        status = status,
-                        onSelect = { if (!isSaving) status = it }
-                    )
-                    Text(StatusLogic.label(status))
-                }
-                Row {
-                    if (status == StatusLogic.DONE) {
-                        TextButton(onClick = { status = StatusLogic.TODO }, enabled = !isSaving) { Text("Reopen") }
-                    } else {
-                        TextButton(onClick = { status = StatusLogic.DONE }, enabled = !isSaving) { Text("Mark as Done") }
+                val descriptionUsesSummary = remember(initial.id) { initial.body.isEmpty() && initial.summary.isNotEmpty() }
+                val hasSeparateSummary = remember(initial.id) { initial.body.isNotEmpty() && initial.summary.isNotEmpty() }
+                val showExistingSummary = remember(initial.id) { mutableStateOf(false) }
+                val description = if (descriptionUsesSummary) summary else body
+
+                androidx.compose.material3.HorizontalDivider()
+
+                androidx.compose.foundation.text.BasicTextField(
+                    value = description,
+                    onValueChange = { updated -> if (descriptionUsesSummary) summary = updated else body = updated },
+                    enabled = !isSaving,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (description.isEmpty()) {
+                                Text(
+                                    text = "Add a description",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+
+                if (hasSeparateSummary) {
+                    TextButton(onClick = { showExistingSummary.value = !showExistingSummary.value }, enabled = !isSaving) {
+                        Text(if (showExistingSummary.value) "Hide existing summary" else "Show existing summary")
+                    }
+                    if (showExistingSummary.value) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = summary,
+                            onValueChange = { summary = it },
+                            enabled = !isSaving,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (summary.isEmpty()) {
+                                        Text(
+                                            text = "Existing summary",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        )
                     }
                 }
-                OutlinedTextField(
-                    value = summary,
-                    onValueChange = { summary = it },
-                    label = { Text("Summary") },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text("Body") },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Planned (optional)", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = plannedDate,
-                        onValueChange = { plannedDate = it },
-                        label = { Text("Date") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = plannedTime,
-                        onValueChange = { plannedTime = it },
-                        label = { Text("Time") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Text("Deadline (optional)", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = deadlineDate,
-                        onValueChange = { deadlineDate = it },
-                        label = { Text("Date") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = deadlineTime,
-                        onValueChange = { deadlineTime = it },
-                        label = { Text("Time") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
                 Text("Subtasks", style = MaterialTheme.typography.labelLarge)
+                var openMenuIndex by remember(initial.id) { mutableStateOf<Int?>(null) }
+                var addingSubtask by remember(initial.id) { mutableStateOf(false) }
                 if (subtasks.isEmpty()) {
                     Text("No subtasks", style = MaterialTheme.typography.bodySmall)
                 }
@@ -974,7 +1203,7 @@ private fun TaskEditorDialog(
                                 }
                             }
                         )
-                        OutlinedTextField(
+                        androidx.compose.foundation.text.BasicTextField(
                             value = sub.title,
                             onValueChange = { value ->
                                 subtasks = subtasks.mapIndexed { i, item ->
@@ -983,67 +1212,140 @@ private fun TaskEditorDialog(
                             },
                             singleLine = true,
                             enabled = !isSaving,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = if (isSaving) {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                                MaterialTheme.colorScheme.primary
+                            ),
                             modifier = Modifier.weight(1f)
+                        )
+                        Box {
+                            IconButton(
+                                onClick = {
+                                    openMenuIndex = if (openMenuIndex == index) null else index
+                                },
+                                enabled = !isSaving
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "Subtask actions: ${sub.title}"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = openMenuIndex == index && !isSaving,
+                                onDismissRequest = { openMenuIndex = null }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Move up") },
+                                    onClick = {
+                                        openMenuIndex = null
+                                        if (index > 0) {
+                                            val list = subtasks.toMutableList()
+                                            val moved = list.removeAt(index)
+                                            list.add(index - 1, moved)
+                                            subtasks = list.mapIndexed { i, item ->
+                                                item.copy(position = i)
+                                            }
+                                        }
+                                    },
+                                    enabled = index > 0 && !isSaving
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Move down") },
+                                    onClick = {
+                                        openMenuIndex = null
+                                        if (index < subtasks.lastIndex) {
+                                            val list = subtasks.toMutableList()
+                                            val moved = list.removeAt(index)
+                                            list.add(index + 1, moved)
+                                            subtasks = list.mapIndexed { i, item ->
+                                                item.copy(position = i)
+                                            }
+                                        }
+                                    },
+                                    enabled = index < subtasks.lastIndex && !isSaving
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Remove") },
+                                    onClick = {
+                                        openMenuIndex = null
+                                        subtasks = subtasks
+                                            .filterIndexed { i, _ -> i != index }
+                                            .mapIndexed { i, item -> item.copy(position = i) }
+                                    },
+                                    enabled = !isSaving
+                                )
+                            }
+                        }
+                    }
+                }
+                if (addingSubtask) {
+                    val subtaskFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { subtaskFocus.requestFocus(); keyboardController?.show() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = newSubtask,
+                            onValueChange = { newSubtask = it },
+                            singleLine = true,
+                            enabled = !isSaving,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                                MaterialTheme.colorScheme.primary
+                            ),
+                            decorationBox = { innerTextField ->
+                                Box {
+                                    if (newSubtask.isEmpty()) {
+                                        Text(
+                                            text = "Subtask title",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                alpha = 0.6f
+                                            )
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier.weight(1f).focusRequester(subtaskFocus)
                         )
                         TextButton(
                             onClick = {
-                                if (index > 0) {
-                                    val list = subtasks.toMutableList()
-                                    val moved = list.removeAt(index)
-                                    list.add(index - 1, moved)
-                                    subtasks = list.mapIndexed { i, item -> item.copy(position = i) }
+                                val trimmed = newSubtask.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    subtasks = subtasks + Subtask(
+                                        taskId = initial.id,
+                                        title = trimmed,
+                                        done = false,
+                                        position = subtasks.size
+                                    )
+                                    newSubtask = ""
                                 }
                             },
-                            enabled = index > 0 && !isSaving
-                        ) { Text("↑") }
+                            enabled = newSubtask.isNotBlank() && !isSaving
+                        ) { Text("Add") }
                         TextButton(
                             onClick = {
-                                if (index < subtasks.lastIndex) {
-                                    val list = subtasks.toMutableList()
-                                    val moved = list.removeAt(index)
-                                    list.add(index + 1, moved)
-                                    subtasks = list.mapIndexed { i, item -> item.copy(position = i) }
-                                }
-                            },
-                            enabled = index < subtasks.lastIndex && !isSaving
-                        ) { Text("↓") }
-                        TextButton(
-                            onClick = {
-                                subtasks = subtasks
-                                    .filterIndexed { i, _ -> i != index }
-                                    .mapIndexed { i, item -> item.copy(position = i) }
+                                newSubtask = ""
+                                addingSubtask = false
                             },
                             enabled = !isSaving
-                        ) { Text("✕") }
+                        ) { Text("Cancel") }
                     }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newSubtask,
-                        onValueChange = { newSubtask = it },
-                        label = { Text("New subtask") },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        modifier = Modifier.weight(1f)
-                    )
+                } else {
                     TextButton(
-                        onClick = {
-                            val trimmed = newSubtask.trim()
-                            if (trimmed.isNotEmpty()) {
-                                subtasks = subtasks + Subtask(
-                                    taskId = initial.id,
-                                    title = trimmed,
-                                    done = false,
-                                    position = subtasks.size
-                                )
-                                newSubtask = ""
-                            }
-                        },
-                        enabled = newSubtask.isNotBlank() && !isSaving
-                    ) { Text("Add") }
+                        onClick = { addingSubtask = true },
+                        enabled = !isSaving
+                    ) { Text("Add subtask") }
                 }
                 val message = localError ?: errorMessage
                 if (message != null) {
@@ -1051,22 +1353,19 @@ private fun TaskEditorDialog(
                 }
             }
         },
-        confirmButton = {
-            Button(
-                onClick = { saveDraft() },
-                enabled = !isSaving
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = { confirmDelete = true }, enabled = !isSaving) { Text("Delete") }
-                }
-                TextButton(onClick = { requestLeave() }, enabled = !isSaving) { Text("Cancel") }
-            }
-        }
     )
 
+    if (confirmMoveDirty) {
+        AlertDialog(
+            onDismissRequest = { confirmMoveDirty = false },
+            title = { Text("Save before moving?") },
+            text = { Text("Save this task, then reopen it to move. Your edits will not be discarded.") },
+            confirmButton = {
+                TextButton(onClick = { confirmMoveDirty = false; saveDraft() }, enabled = !isSaving) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { confirmMoveDirty = false }) { Text("Continue editing") } }
+        )
+    }
     if (confirmLeave) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },

@@ -45,7 +45,8 @@ fun PersonalOverview(
         else {
             StatusLogic.STATUSES.forEach { state ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(StatusLogic.label(state), Modifier.weight(1f))
+                    StatusIcon(status = state, iconSize = 20.dp)
+                    Text(StatusLogic.label(state), Modifier.weight(1f).padding(start = 12.dp))
                     Text(entries.count { it.status == state }.toString(), style = MaterialTheme.typography.titleMedium)
                 }
             }

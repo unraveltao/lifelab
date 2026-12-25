@@ -16,15 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,6 +61,7 @@ fun NoteDetailScreen(
     onDismiss: () -> Unit,
     onSave: (Note) -> Unit,
     onDelete: (() -> Unit)?,
+    onRequestMove: (() -> Unit)? = null,
 ) {
     val isNew = initial.id == 0L
     var title by remember { mutableStateOf(TextFieldValue(initial.title)) }
@@ -78,6 +79,7 @@ fun NoteDetailScreen(
     var pendingFocusShowsKeyboard by remember { mutableStateOf(false) }
     var showDirtyDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showMoveDirtyDialog by remember { mutableStateOf(false) }
     val history = remember { NoteEditHistory(NoteEditResult(initial.body, 0, 0)) }
     var canUndo by remember { mutableStateOf(history.canUndo) }
     var canRedo by remember { mutableStateOf(history.canRedo) }
@@ -91,6 +93,7 @@ fun NoteDetailScreen(
     val editable = isNew || editing
     val selectedFolder = folders?.firstOrNull { it.id == selectedFolderId }
     val folderError = when {
+        !isNew -> null
         selectedFolderId == null -> null
         folders == null -> "Folders are still loading"
         selectedFolder == null -> "Selected folder is unavailable. Choose another folder or Unclassified."
@@ -113,6 +116,11 @@ fun NoteDetailScreen(
                     folderId = selectedFolderId,
                 )
             )
+        }
+    }
+    val requestMove = {
+        if (!isSaving && onRequestMove != null) {
+            if (dirty) showMoveDirtyDialog = true else onRequestMove()
         }
     }
     val handleBack = {
@@ -148,51 +156,55 @@ fun NoteDetailScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            TextButton(onClick = handleBack, enabled = !isSaving) { Text("Back") }
+            IconButton(onClick = handleBack, enabled = !isSaving) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+            }
             Spacer(Modifier.weight(1f))
-            if (!isNew && !editing) {
-                TextButton(
-                    onClick = {
-                        pendingFocus = NoteFocusTarget.Body
-                        pendingFocusShowsKeyboard = true
-                        editing = true
-                    },
-                    enabled = !isSaving,
-                ) { Text("Edit") }
-            }
-            if (editable) {
-                IconButton(
-                    modifier = Modifier.semantics { contentDescription = "Undo" },
-                    onClick = {
-                        if (!isSaving && body.composition == null && history.canUndo) {
-                            val result = history.undo()
-                            body = TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
-                            refreshHistoryFlags()
+            IconButton(
+                modifier = Modifier.semantics { contentDescription = if (starred) "Unstar" else "Star" },
+                onClick = { starred = !starred },
+                enabled = !isSaving,
+            ) { FavoriteGlyph(starred = starred) }
+            if (!isNew && (!editing || onDelete != null)) {
+                val menuExpanded = remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuExpanded.value = true }, enabled = !isSaving) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More")
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded.value,
+                        onDismissRequest = { menuExpanded.value = false },
+                    ) {
+                        if (!editing) {
+                            DropdownMenuItem(
+                                text = { Text("Edit") },
+                                enabled = !isSaving,
+                                onClick = {
+                                    menuExpanded.value = false
+                                    pendingFocus = NoteFocusTarget.Body
+                                    pendingFocusShowsKeyboard = true
+                                    editing = true
+                                },
+                            )
                         }
-                    },
-                    enabled = canUndo && !isSaving && body.composition == null,
-                ) { Text("↶", style = MaterialTheme.typography.titleLarge) }
-                IconButton(
-                    modifier = Modifier.semantics { contentDescription = "Redo" },
-                    onClick = {
-                        if (!isSaving && body.composition == null && history.canRedo) {
-                            val result = history.redo()
-                            body = TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
-                            refreshHistoryFlags()
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                enabled = !isSaving,
+                                onClick = {
+                                    menuExpanded.value = false
+                                    showDeleteDialog = true
+                                },
+                            )
                         }
-                    },
-                    enabled = canRedo && !isSaving && body.composition == null,
-                ) { Text("↷", style = MaterialTheme.typography.titleLarge) }
+                    }
+                }
             }
-            IconButton(onClick = { starred = !starred }, enabled = !isSaving) {
-                Icon(
-                    Icons.Default.Star,
-                    contentDescription = if (starred) "Unstar" else "Star",
-                    tint = if (starred) MaterialTheme.colorScheme.primary else Color.Gray,
-                )
-            }
-            Button(onClick = { if (dirty) save() else onDismiss() }, enabled = !isSaving && (!dirty || folderError == null)) {
-                Text(if (isSaving) "Saving..." else "Done")
+            IconButton(
+                onClick = { if (dirty) save() else onDismiss() },
+                enabled = !isSaving && (!dirty || folderError == null),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = if (isSaving) "Saving" else "Done")
             }
         }
         Column(
@@ -209,6 +221,7 @@ fun NoteDetailScreen(
                         editing = true
                     },
                 )
+                androidx.compose.material3.HorizontalDivider()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -231,30 +244,60 @@ fun NoteDetailScreen(
                     )
                 }
             } else {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Title") },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth().focusRequester(titleFocusRequester),
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { value ->
-                        body = value
-                        history.commit(
-                            NoteEditResult(value.text, value.selection.start, value.selection.end),
-                            composing = value.composition != null,
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (title.text.isEmpty() && title.composition == null) {
+                        Text(
+                            text = "Untitled",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        refreshHistoryFlags()
-                    },
-                    label = { Text("Body") },
-                    enabled = !isSaving,
-                    modifier = Modifier.fillMaxWidth().focusRequester(bodyFocusRequester),
-                )
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        enabled = !isSaving,
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().focusRequester(titleFocusRequester),
+                    )
+                }
+                androidx.compose.material3.HorizontalDivider()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(vertical = 8.dp),
+                ) {
+                    if (body.text.isEmpty() && body.composition == null) {
+                        Text(
+                            text = "Write something...",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = body,
+                        onValueChange = { value ->
+                            body = value
+                            history.commit(
+                                NoteEditResult(value.text, value.selection.start, value.selection.end),
+                                composing = value.composition != null,
+                            )
+                            refreshHistoryFlags()
+                        },
+                        enabled = !isSaving,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).focusRequester(bodyFocusRequester),
+                    )
+                }
             }
             val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(initial.updatedAt))
-            if (editable) {
+            if (isNew) {
                 Box {
                     TextButton(
                         onClick = { folderMenuExpanded = true },
@@ -288,53 +331,104 @@ fun NoteDetailScreen(
                     Text(folderError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             } else {
-                Text("Folder: $folderLabel", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = requestMove, enabled = !isSaving && onRequestMove != null && folders != null) {
+                    Text("Folder: $folderLabel", style = MaterialTheme.typography.bodySmall)
+                }
             }
             Text("$date  •  ${body.text.length} chars", style = MaterialTheme.typography.bodySmall)
             errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (onDelete != null && !isNew) {
-                TextButton(onClick = { showDeleteDialog = true }, enabled = !isSaving) { Text("Delete") }
-            }
+
         }
         if (editable) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            androidx.compose.material3.Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 0.dp,
+                shadowElevation = 1.dp,
             ) {
-                val start = body.selection.start
-                val end = body.selection.end
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.wrap(body.text, start, end, "**")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("B") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.wrap(body.text, start, end, "*")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("I") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "# ")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("H1") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "## ")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("H2") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "- ")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("List") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "> ")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("Quote") }
-                TextButton(
-                    onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "- [ ] ")) },
-                    enabled = !isSaving && body.composition == null,
-                ) { Text("Check") }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        modifier = Modifier.semantics { contentDescription = "Undo" },
+                        onClick = {
+                            if (!isSaving && body.composition == null && history.canUndo) {
+                                val result = history.undo()
+                                body = TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
+                                refreshHistoryFlags()
+                            }
+                        },
+                        enabled = canUndo && !isSaving && body.composition == null,
+                    ) { Text("↶", style = MaterialTheme.typography.titleLarge) }
+                    IconButton(
+                        modifier = Modifier.semantics { contentDescription = "Redo" },
+                        onClick = {
+                            if (!isSaving && body.composition == null && history.canRedo) {
+                                val result = history.redo()
+                                body = TextFieldValue(result.text, TextRange(result.selectionStart, result.selectionEnd))
+                                refreshHistoryFlags()
+                            }
+                        },
+                        enabled = canRedo && !isSaving && body.composition == null,
+                    ) { Text("↷", style = MaterialTheme.typography.titleLarge) }
+                    val start = body.selection.start
+                    val end = body.selection.end
+                    val target = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.wrap(body.text, start, end, "**")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("B") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.wrap(body.text, start, end, "*")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("I") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "# ")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("H1") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "## ")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("H2") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "- ")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("List") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "> ")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("Quote") }
+                    TextButton(
+                        modifier = target,
+                        onClick = { applyEdit(NoteTextEdit.prefixLines(body.text, start, end, "- [ ] ")) },
+                        enabled = !isSaving && body.composition == null,
+                    ) { Text("Check") }
+                }
             }
         }
     }
 
+    if (showMoveDirtyDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoveDirtyDialog = false },
+            title = { Text("Save before moving?") },
+            text = { Text("Save this note, then reopen it to move. Your edits will not be discarded.") },
+            confirmButton = {
+                TextButton(onClick = { showMoveDirtyDialog = false; save() }, enabled = !isSaving) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showMoveDirtyDialog = false }) { Text("Continue editing") } }
+        )
+    }
     if (showDirtyDialog) {
         AlertDialog(
             onDismissRequest = { showDirtyDialog = false },

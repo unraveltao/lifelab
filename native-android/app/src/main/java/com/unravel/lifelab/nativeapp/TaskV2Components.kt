@@ -44,101 +44,74 @@ fun StatusIcon(
     iconSize: Dp = 24.dp
 ) {
     val label = StatusLogic.label(status)
+    val scheme = MaterialTheme.colorScheme
+    val dark = (scheme.surface.red + scheme.surface.green + scheme.surface.blue) / 3f < 0.5f
+    val gray = if (dark) Color(0xFF9BA1AD) else Color(0xFF9499A2)
+    val yellow = if (dark) WarmYellow else Color(0xFFB7791F)
+    val purple = if (dark) Color(0xFFAD82EF) else Color(0xFF8359D0)
+    val green = if (dark) Color(0xFF35A76E) else Color(0xFF208456)
+
     Canvas(
-        modifier = modifier
-            .size(iconSize)
-            .semantics { contentDescription = "Status: $label" }
+        modifier = modifier.size(iconSize).semantics { contentDescription = "Status: $label" }
     ) {
-        val strokeWidth = size.minDimension * 0.09f
-        val radius = (size.minDimension - strokeWidth) / 2f
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val bounds = Size(radius * 2f, radius * 2f)
-        val topLeft = Offset(center.x - radius, center.y - radius)
+        val sw = size.minDimension * 0.09f
+        val r = (size.minDimension - sw) / 2f
+        val c = Offset(size.width / 2f, size.height / 2f)
 
         when (status) {
             StatusLogic.IN_PROGRESS -> {
-                drawCircle(
-                    color = StatusGray,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = strokeWidth)
-                )
-                drawArc(
-                    color = WarmYellow,
-                    startAngle = -90f,
-                    sweepAngle = 180f,
-                    useCenter = true,
-                    topLeft = topLeft,
-                    size = bounds
-                )
-                drawCircle(
-                    color = StatusGray,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = strokeWidth)
-                )
+                drawCircle(yellow, r, c, style = Stroke(sw))
+                val inner = r * 0.74f
+                drawArc(yellow, -90f, 180f, true, Offset(c.x - inner, c.y - inner), Size(inner * 2f, inner * 2f))
             }
-
             StatusLogic.REVIEW -> {
-                drawCircle(
-                    color = StatusGray,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = strokeWidth)
-                )
-                drawArc(
-                    color = ReviewPurple,
-                    startAngle = -90f,
-                    sweepAngle = 270f,
-                    useCenter = true,
-                    topLeft = topLeft,
-                    size = bounds
-                )
-                drawCircle(
-                    color = StatusGray,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = strokeWidth)
-                )
+                drawCircle(purple, r, c, style = Stroke(sw))
+                drawCircle(purple, r * 0.60f, c)
             }
-
             StatusLogic.DONE -> {
-                drawCircle(
-                    color = DoneTeal,
-                    radius = radius,
-                    center = center
-                )
+                drawCircle(green, r, c)
                 val check = Path().apply {
-                    moveTo(center.x - radius * 0.45f, center.y + radius * 0.05f)
-                    lineTo(center.x - radius * 0.10f, center.y + radius * 0.40f)
-                    lineTo(center.x + radius * 0.50f, center.y - radius * 0.35f)
+                    moveTo(c.x - r * 0.45f, c.y + r * 0.05f)
+                    lineTo(c.x - r * 0.10f, c.y + r * 0.40f)
+                    lineTo(c.x + r * 0.50f, c.y - r * 0.35f)
                 }
-                drawPath(
-                    path = check,
-                    color = Color.White,
-                    style = Stroke(
-                        width = strokeWidth * 1.15f,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
+                drawPath(check, Color.White, style = Stroke(sw * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-
-            else -> {
-                drawCircle(
-                    color = StatusGray,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(
-                        width = strokeWidth,
-                        pathEffect = PathEffect.dashPathEffect(
-                            floatArrayOf(radius * 0.55f, radius * 0.40f),
-                            0f
-                        )
-                    )
-                )
-            }
+            else -> drawCircle(gray, r, c, style = Stroke(sw, cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(r * 0.55f, r * 0.40f), 0f)))
         }
+    }
+}
+
+@Composable
+fun FavoriteGlyph(
+    starred: Boolean,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 24.dp
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = (scheme.surface.red + scheme.surface.green + scheme.surface.blue) / 3f < 0.5f
+    val amber = if (dark) WarmYellow else Color(0xFFB7791F)
+    val muted = scheme.onSurfaceVariant
+    val color = if (starred) amber else muted
+
+    Canvas(modifier = modifier.size(iconSize)) {
+        val sw = size.minDimension * 0.13f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outer = size.minDimension * 0.42f
+        val inner = outer * 0.48f
+        val star = Path()
+        for (i in 0 until 10) {
+            val angle = Math.toRadians((-90 + i * 36).toDouble())
+            val rad = if (i % 2 == 0) outer.toDouble() else inner.toDouble()
+            val x = cx + (rad * Math.cos(angle)).toFloat()
+            val y = cy + (rad * Math.sin(angle)).toFloat()
+            if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        if (starred) drawPath(star, amber)
+        drawPath(star, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

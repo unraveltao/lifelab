@@ -108,8 +108,14 @@ interface NoteDao {
     @Insert
     suspend fun insert(note: Note): Long
 
-    @Update
-    suspend fun update(note: Note)
+    @Query("UPDATE notes SET title = :title, body = :body, starred = :starred, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateEditedContent(id: Long, title: String, body: String, starred: Boolean, updatedAt: Long): Int
+
+    @Query("UPDATE notes SET starred = NOT starred, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun toggleStar(id: Long, updatedAt: Long): Int
+
+    @Query("UPDATE notes SET folderId = :target WHERE id = :id AND folderId IS :expected AND (:target IS NULL OR EXISTS(SELECT 1 FROM note_folders WHERE id = :target))")
+    suspend fun moveCollection(id: Long, expected: String?, target: String?): Int
 
     @Delete
     suspend fun delete(note: Note)
@@ -123,8 +129,17 @@ interface TaskDao {
     @Insert
     suspend fun insert(task: Task): Long
 
-    @Update
-    suspend fun update(task: Task)
+    @Query("UPDATE tasks SET title = :title, summary = :summary, body = :body, starred = :starred WHERE id = :id")
+    suspend fun updateEditedContent(id: Long, title: String, summary: String, body: String, starred: Boolean): Int
+
+    @Query("UPDATE tasks SET starred = NOT starred WHERE id = :id")
+    suspend fun toggleStar(id: Long): Int
+
+    @Query("UPDATE tasks SET status = :status WHERE id = :id")
+    suspend fun setStatus(id: Long, status: String): Int
+
+    @Query("UPDATE tasks SET listId = :target WHERE id = :id AND listId IS :expected AND (:target IS NULL OR EXISTS(SELECT 1 FROM task_lists WHERE id = :target))")
+    suspend fun moveCollection(id: Long, expected: String?, target: String?): Int
 
     @Delete
     suspend fun delete(task: Task)
