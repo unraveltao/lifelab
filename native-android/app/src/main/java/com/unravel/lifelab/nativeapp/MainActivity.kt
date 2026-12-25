@@ -36,7 +36,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -272,31 +272,14 @@ private fun LifeLabApp(
 
     val moveOverlay: @Composable () -> Unit = {
         moveRequest?.let { request ->
-            val destinations = when (request.kind) {
-                CollectionRecordKind.NOTE -> noteFolders?.let { folders ->
-                    listOf(MoveDestination(null, "Unclassified")) + folders.map { MoveDestination(it.id, it.name) }
-                }
-                CollectionRecordKind.TASK -> taskLists?.let { lists ->
-                    listOf(MoveDestination(null, "Inbox")) + lists.map { MoveDestination(it.id, it.name) }
+            val cancelMove: () -> Unit = {
+                if (!moveBusy && moveRequest === request) {
+                    moveRequest = null
+                    moveError = null
                 }
             }
-            val currentLabel = destinations?.firstOrNull { it.id == request.expected }?.label
-                ?: if (destinations == null) "Loading" else "Unavailable collection"
-            CollectionMoveSheet(
-                currentId = request.expected,
-                currentLabel = currentLabel,
-                destinations = destinations,
-                isMoving = moveBusy,
-                errorMessage = moveError,
-                onCancel = {
-                    if (!moveBusy && moveRequest === request) {
-                        moveRequest = null
-                        moveError = null
-                    }
-                },
-                onMove = move@{ target ->
-                    if (moveBusy || moveRequest !== request || target == request.expected ||
-                        destinations?.any { it.id == target } != true) return@move
+            val confirmMove: (String?, Boolean) -> Unit = { target, valid ->
+                if (!moveBusy && moveRequest === request && target != request.expected && valid) {
                     moveBusy = true
                     moveError = null
                     scope.launch {
@@ -319,7 +302,48 @@ private fun LifeLabApp(
                         }
                     }
                 }
-            )
+            }
+            when (request.kind) {
+                CollectionRecordKind.NOTE -> {
+                    val tree = noteFolders?.let { NoteFolderTree.build(it) }
+                    val currentLabel = when {
+                        request.expected == null -> "Unclassified"
+                        tree == null -> "Loading"
+                        else -> tree.rowFor(request.expected)?.let { NoteFolderMoveUi.displayPath(it) }
+                            ?: "Unavailable collection"
+                    }
+                    NoteFolderMoveSheet(
+                        currentId = request.expected,
+                        currentLabel = currentLabel,
+                        tree = tree,
+                        isMoving = moveBusy,
+                        errorMessage = moveError,
+                        onCancel = cancelMove,
+                        onMove = { target ->
+                            confirmMove(target, NoteFolderMoveUi.canConfirm(request.expected, target, tree, moveBusy))
+                        },
+                        onCreateFolder = { name, parentId -> db.createNoteFolder(name, parentId) },
+                    )
+                }
+                CollectionRecordKind.TASK -> {
+                    val destinations = taskLists?.let { lists ->
+                        listOf(MoveDestination(null, "Inbox")) + lists.map { MoveDestination(it.id, it.name) }
+                    }
+                    val currentLabel = destinations?.firstOrNull { it.id == request.expected }?.label
+                        ?: if (destinations == null) "Loading" else "Unavailable collection"
+                    CollectionMoveSheet(
+                        currentId = request.expected,
+                        currentLabel = currentLabel,
+                        destinations = destinations,
+                        isMoving = moveBusy,
+                        errorMessage = moveError,
+                        onCancel = cancelMove,
+                        onMove = { target ->
+                            confirmMove(target, destinations?.any { it.id == target } == true)
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -1183,7 +1207,10 @@ private fun TaskEditorDialog(
                         )
                     }
                 }
-                Text("Subtasks", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "Subtasks ${subtasks.count { it.done }}/${subtasks.size}",
+                    style = MaterialTheme.typography.labelLarge
+                )
                 var openMenuIndex by remember(initial.id) { mutableStateOf<Int?>(null) }
                 var addingSubtask by remember(initial.id) { mutableStateOf(false) }
                 if (subtasks.isEmpty()) {
@@ -1194,13 +1221,12 @@ private fun TaskEditorDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Checkbox(
+                        RoundSubtaskCheckbox(
                             checked = sub.done,
                             enabled = !isSaving,
+                            label = "Subtask: ${sub.title}",
                             onCheckedChange = { checked ->
-                                subtasks = subtasks.mapIndexed { i, item ->
-                                    if (i == index) item.copy(done = checked) else item
-                                }
+                                subtasks = SubtaskEditLogic.setDone(subtasks, index, checked)
                             }
                         )
                         androidx.compose.foundation.text.BasicTextField(
@@ -1213,11 +1239,12 @@ private fun TaskEditorDialog(
                             singleLine = true,
                             enabled = !isSaving,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = if (isSaving) {
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                color = when {
+                                    isSaving -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    sub.done -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                textDecoration = if (sub.done) TextDecoration.LineThrough else null
                             ),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(
                                 MaterialTheme.colorScheme.primary
@@ -1244,14 +1271,7 @@ private fun TaskEditorDialog(
                                     text = { Text("Move up") },
                                     onClick = {
                                         openMenuIndex = null
-                                        if (index > 0) {
-                                            val list = subtasks.toMutableList()
-                                            val moved = list.removeAt(index)
-                                            list.add(index - 1, moved)
-                                            subtasks = list.mapIndexed { i, item ->
-                                                item.copy(position = i)
-                                            }
-                                        }
+                                        subtasks = SubtaskEditLogic.moveUp(subtasks, index)
                                     },
                                     enabled = index > 0 && !isSaving
                                 )
@@ -1259,14 +1279,7 @@ private fun TaskEditorDialog(
                                     text = { Text("Move down") },
                                     onClick = {
                                         openMenuIndex = null
-                                        if (index < subtasks.lastIndex) {
-                                            val list = subtasks.toMutableList()
-                                            val moved = list.removeAt(index)
-                                            list.add(index + 1, moved)
-                                            subtasks = list.mapIndexed { i, item ->
-                                                item.copy(position = i)
-                                            }
-                                        }
+                                        subtasks = SubtaskEditLogic.moveDown(subtasks, index)
                                     },
                                     enabled = index < subtasks.lastIndex && !isSaving
                                 )
@@ -1274,9 +1287,7 @@ private fun TaskEditorDialog(
                                     text = { Text("Remove") },
                                     onClick = {
                                         openMenuIndex = null
-                                        subtasks = subtasks
-                                            .filterIndexed { i, _ -> i != index }
-                                            .mapIndexed { i, item -> item.copy(position = i) }
+                                        subtasks = SubtaskEditLogic.remove(subtasks, index)
                                     },
                                     enabled = !isSaving
                                 )
@@ -1320,14 +1331,8 @@ private fun TaskEditorDialog(
                         )
                         TextButton(
                             onClick = {
-                                val trimmed = newSubtask.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    subtasks = subtasks + Subtask(
-                                        taskId = initial.id,
-                                        title = trimmed,
-                                        done = false,
-                                        position = subtasks.size
-                                    )
+                                if (newSubtask.isNotBlank()) {
+                                    subtasks = SubtaskEditLogic.add(subtasks, initial.id, newSubtask)
                                     newSubtask = ""
                                 }
                             },
@@ -1345,7 +1350,7 @@ private fun TaskEditorDialog(
                     TextButton(
                         onClick = { addingSubtask = true },
                         enabled = !isSaving
-                    ) { Text("Add subtask") }
+                    ) { Text("+ Add subtask") }
                 }
                 val message = localError ?: errorMessage
                 if (message != null) {

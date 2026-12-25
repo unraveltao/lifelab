@@ -17,6 +17,24 @@ object CollectionLogic {
         CUSTOM
     }
 
+    data class TaskPartition(
+        val open: List<Task>,
+        val completed: List<Task>,
+    )
+
+    fun partitionTasksByCompletion(tasks: List<Task>): TaskPartition {
+        val open = ArrayList<Task>(tasks.size)
+        val completed = ArrayList<Task>()
+        for (task in tasks) {
+            if (task.status == StatusLogic.DONE) {
+                completed.add(task)
+            } else {
+                open.add(task)
+            }
+        }
+        return TaskPartition(open = open, completed = completed)
+    }
+
     fun filterNotes(
         notes: List<Note>,
         filter: NoteFilter,

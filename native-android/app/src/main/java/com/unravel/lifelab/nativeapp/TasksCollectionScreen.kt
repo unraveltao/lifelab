@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -142,6 +144,8 @@ fun TasksCollectionScreen(
             )
         } ?: emptyList()
     }
+
+    val taskSections = CollectionLogic.partitionTasksByCompletion(filteredTasks)
 
     val subtaskCounts = remember(subtasks) {
         subtasks.groupBy { it.taskId }.mapValues { (_, items) ->
@@ -295,26 +299,54 @@ fun TasksCollectionScreen(
                     )
                 }
             } else {
+                val taskRowContent: @Composable (Task) -> Unit = { task ->
+                    val counts = subtaskCounts[task.id]
+                    TaskRow(
+                        task = task,
+                        completed = task.status == StatusLogic.DONE,
+                        subtaskDone = counts?.first ?: 0,
+                        subtaskTotal = counts?.second ?: 0,
+                        enabled = task.id !in updatingTaskIds,
+                        onOpen = { onOpen(task) },
+                        onStatusSelect = { newStatus ->
+                            updateTask(task) { dao.setStatus(task.id, newStatus) }
+                        },
+                        onToggleStar = {
+                            updateTask(task) { dao.toggleStar(task.id) }
+                        },
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(filteredTasks, key = { it.id }) { task ->
-                        val counts = subtaskCounts[task.id]
-                        TaskRow(
-                            task = task,
-                            subtaskDone = counts?.first ?: 0,
-                            subtaskTotal = counts?.second ?: 0,
-                            enabled = task.id !in updatingTaskIds,
-                            onOpen = { onOpen(task) },
-                            onStatusSelect = { newStatus ->
-                                updateTask(task) { dao.setStatus(task.id, newStatus) }
-                            },
-                            onToggleStar = {
-                                updateTask(task) { dao.toggleStar(task.id) }
-                            },
-                        )
+                    if (taskSections.open.isNotEmpty()) {
+                        items(taskSections.open, key = { it.id }) { task ->
+                            taskRowContent(task)
+                        }
+                    }
+                    if (taskSections.open.isNotEmpty() && taskSections.completed.isNotEmpty()) {
+                        item(key = "task-completed-divider") {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 2.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                    if (taskSections.completed.isNotEmpty()) {
+                        item(key = "task-completed-heading") {
+                            Text(
+                                text = "Completed (${taskSections.completed.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(taskSections.completed, key = { it.id }) { task ->
+                            taskRowContent(task)
+                        }
                     }
                 }
             }
@@ -514,6 +546,7 @@ fun TasksCollectionScreen(
 @Composable
 private fun TaskRow(
     task: Task,
+    completed: Boolean,
     subtaskDone: Int,
     subtaskTotal: Int,
     enabled: Boolean,
@@ -542,6 +575,12 @@ private fun TaskRow(
                 text = task.title.ifBlank { "(untitled)" },
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
+                textDecoration = if (completed) TextDecoration.LineThrough else null,
+                color = if (completed) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

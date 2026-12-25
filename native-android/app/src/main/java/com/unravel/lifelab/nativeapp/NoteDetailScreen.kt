@@ -209,7 +209,7 @@ fun NoteDetailScreen(
         }
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!editable) {
                 Text(
@@ -221,7 +221,88 @@ fun NoteDetailScreen(
                         editing = true
                     },
                 )
-                androidx.compose.material3.HorizontalDivider()
+            } else {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (title.text.isEmpty() && title.composition == null) {
+                        Text(
+                            text = "Untitled",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        enabled = !isSaving,
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().focusRequester(titleFocusRequester),
+                    )
+                }
+            }
+            val visibleBodyCount = remember(body.text) {
+                NoteBodyVisibleCount.count(body.text, AndroidNoteGraphemeBoundaryProvider)
+            }
+            val updatedLabel = if (isNew) {
+                "Unsaved"
+            } else {
+                SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.ENGLISH).format(Date(initial.updatedAt))
+            }
+            val countUnit = if (visibleBodyCount == 1) "char" else "chars"
+            Text(
+                text = "$updatedLabel · $visibleBodyCount $countUnit",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isNew) {
+                Box {
+                    TextButton(
+                        onClick = { folderMenuExpanded = true },
+                        enabled = !isSaving && folders != null,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 0.dp, end = 8.dp),
+                    ) { Text("Folder: $folderLabel", style = MaterialTheme.typography.bodySmall) }
+                    DropdownMenu(
+                        expanded = folderMenuExpanded,
+                        onDismissRequest = { folderMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Unclassified") },
+                            enabled = !isSaving,
+                            onClick = {
+                                folderMenuExpanded = false
+                                selectedFolderId = null
+                            }
+                        )
+                        folders?.forEach { folder ->
+                            DropdownMenuItem(
+                                text = { Text(folder.name) },
+                                enabled = !isSaving,
+                                onClick = {
+                                    folderMenuExpanded = false
+                                    selectedFolderId = folder.id
+                                }
+                            )
+                        }
+                    }
+                }
+                if (folderError != null) {
+                    Text(folderError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                TextButton(
+                    onClick = requestMove,
+                    enabled = !isSaving && onRequestMove != null && folders != null,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 0.dp, end = 8.dp),
+                ) {
+                    Text("Folder: $folderLabel", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            androidx.compose.material3.HorizontalDivider()
+            if (!editable) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -244,26 +325,6 @@ fun NoteDetailScreen(
                     )
                 }
             } else {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    if (title.text.isEmpty() && title.composition == null) {
-                        Text(
-                            text = "Untitled",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        enabled = !isSaving,
-                        textStyle = MaterialTheme.typography.headlineSmall.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().focusRequester(titleFocusRequester),
-                    )
-                }
-                androidx.compose.material3.HorizontalDivider()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -296,48 +357,7 @@ fun NoteDetailScreen(
                     )
                 }
             }
-            val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(initial.updatedAt))
-            if (isNew) {
-                Box {
-                    TextButton(
-                        onClick = { folderMenuExpanded = true },
-                        enabled = !isSaving && folders != null,
-                    ) { Text("Folder: $folderLabel") }
-                    DropdownMenu(
-                        expanded = folderMenuExpanded,
-                        onDismissRequest = { folderMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Unclassified") },
-                            enabled = !isSaving,
-                            onClick = {
-                                folderMenuExpanded = false
-                                selectedFolderId = null
-                            }
-                        )
-                        folders?.forEach { folder ->
-                            DropdownMenuItem(
-                                text = { Text(folder.name) },
-                                enabled = !isSaving,
-                                onClick = {
-                                    folderMenuExpanded = false
-                                    selectedFolderId = folder.id
-                                }
-                            )
-                        }
-                    }
-                }
-                if (folderError != null) {
-                    Text(folderError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            } else {
-                TextButton(onClick = requestMove, enabled = !isSaving && onRequestMove != null && folders != null) {
-                    Text("Folder: $folderLabel", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Text("$date  •  ${body.text.length} chars", style = MaterialTheme.typography.bodySmall)
             errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
         }
         if (editable) {
             androidx.compose.material3.Surface(

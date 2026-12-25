@@ -177,6 +177,9 @@ interface NoteFolderDao {
     @Query("SELECT * FROM note_folders ORDER BY name ASC, id ASC")
     fun observeAll(): Flow<List<NoteFolder>>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM note_folders WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
+
     @Insert
     suspend fun insert(folder: NoteFolder)
 
