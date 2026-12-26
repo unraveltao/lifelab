@@ -2,9 +2,19 @@
 
 This file is the project-specific, portable guide for Trace, the working name for LifeLab. It is self-contained: do not replace it with upstream instructions or copy another repository's AGENTS file. Keep active engineering documents in English. Preserve historical, localization, and user-authored content.
 
+## Current integration
+
+The local personal spaces preview uses versionCode 7 and versionName `0.4.0-native-preview.6`. Preview.4 is on hold after an abrupt virtual-device shutdown lost a recently acknowledged archive change. Tom authorized local signed APKs only. Keep the source and evidence isolated. Preserve main, earlier releases, CI settings, user data and the existing signer. Public Preview.3 is the incremental upgrade baseline.
+
+- Apply every Room migration in order through version 10. The 5→6 step adds lifecycle fields. The 6→7 step adds write revisions and a lifecycle journal. The 7→8 step retains removed checklist rows and adds Finance, record links and versioned metrics. The 8 to 9 step adds personal record history and optional paired clock anchors for retention reminders. The 9 to 10 step adds display-only icon and overview choices with safe defaults. Never use destructive fallback.
+- Pass the displayed lifecycle and write revisions to mutations. Submit the confirmed subtree preview unchanged. Restore a member with its owning root. Require explicit fallback confirmation for an unavailable original location. Retention defaults to Never and only advises when to review Trash.
+- Put ledger writes inside `FinanceRepository`. Recheck the whole selected batch, balances, source identities and live links in one transaction. Preserve old revisions. A transfer has one event and two effects. Project each currency separately using the fixed scale in `FinanceLedger`. Keep accounts with archived balances in historical totals.
+- Use the canonical typed pair in `record_edges` and recheck access in both directions. Unlink retires the edge ID. The original note, task or file retains its owner. A display change must never reinterpret an old metric reading.
+- Run unit tests, schema checks and the app and instrumentation builds. Report real Android results separately. Use only synthetic data on an explicitly selected test target. Verify the signed APK, manifest, version, upgrade behavior and hashes against the published baseline.
+
 ## Scope and authority
 
-- Tom approved Trace V4.1 and the bounded Trace V4.3 public debug prerelease. Do not expand scope or make unauthorized changes. Trace V4.4 is approved but queued separately after the V4.3 release; do not implement or advertise it before then.
+- The V4.3 public debug prerelease is complete. Keep lifecycle and Finance P0 ahead of the subsequent personal spaces.
 - This repository is public. Do not publicly publish outside the approved prerelease flow, modify `main`, add paid services, elevate permissions, change the license, or change app identity/signing/package details without Tom's approval. Do not use private links. Do not commit credentials, signing keys, real personal/medical data, or private exports.
 - Use an independent, verified release branch and tag. Do not replace or disturb prior Java/WebView releases or earlier native previews, branches, or tags.
 - A model proposal or read-only server inspection is not local applied code. Only locally reviewed, applied, and tested changes count as implementation.
@@ -12,14 +22,14 @@ This file is the project-specific, portable guide for Trace, the working name fo
 
 ## Product and data constraints
 
-- Trace is local-first: Kotlin, Jetpack Compose, Room schema 5; no INTERNET permission; Android backup disabled. Privacy, existing constraints, and physical data retention are unchanged.
+- Trace is local-first: Kotlin, Jetpack Compose, Room schema 9, no INTERNET permission and Android backup disabled. Privacy, existing constraints, and physical data retention are unchanged.
 - Keep `com.unravel.lifelab.test.native`, the preserved debug signer, Android 8.0/API 26+, JDK 17, Gradle 8.13, and Android SDK 36.
 - Existing Note/Task data, hidden task dates/status, and earlier releases must be preserved. Updates and restores must not require uninstall or data clearing.
 - Native preview.1 is versionCode 2 and preview.2 is versionCode 3. The V4.3 public debug prerelease is `v0.4.0-native-preview.3`, versionCode 4, with the same app identity and preserved debug signer. It is not a stable or production release.
 - Tasks: completed main tasks are grouped below a divider with a muted, struck-through title; Done remains separate from child checks. Compact task detail retains add, reorder, and remove, with round, accessible, reversible subtask checks and a count. Notes: the header shows the title, the note's actual update time, and a live grapheme count of the visible body (whitespace excluded, visible punctuation counted, title excluded), followed by the folder row and divider before the paper body.
-- The recursive note-folder move picker has independent expand arrows and selection, visible current ancestry, and disambiguated labels for duplicate names. Stale destinations are guarded; orphaned or cyclic entries are projected safely without mutating the database. Creating a child or root folder is validated transactionally. Move existing clean records only; dirty records must be saved and reopened or continue without moving. Existing moves remain membership-only compare-and-set updates with conditional in-session Undo; tasks remain flat lists; no new Room schema is introduced.
+- The recursive note-folder move picker has independent expand arrows and selection, visible current ancestry, and disambiguated labels for duplicate names. Stale destinations are guarded; orphaned or cyclic entries are projected safely without mutating the database. Creating a child or root folder is validated transactionally. Move existing clean records only; dirty records must be saved and reopened or continue without moving. Existing moves remain membership-only compare-and-set updates with conditional in-session Undo; tasks remain flat lists.
 - Files import/export standalone data at 32 MiB per file. Legacy restore is only into an empty native workspace and is not a full native backup.
-- Pending work is not shipped: native note-to-file attachments, Finance, Health, Mental, Fitness, My Spaces, Lab native experiments, full native backup/restore/localization parity, and automatic update/heatmap. V4.4 — Inbox/Archive/Trash, manual Archive, reversible soft delete, batch selection, opt-in retention settings defaulting to Never, and additive Room migrations — is queued after the V4.3 release and is not implemented.
+- Keep Health and Mental facts in PersonalRepository. Preserve typed IDs, source wording, date precision, optional intensity and the original interpretation of observations. Require a fresh file grant in a new session. Separate follow-ups include analytics, budgets, Calendar, Settings and localization. Preserve all user-authored text exactly. Web services, automatic imports and permanent purge are outside the authorized scope.
 
 ## Evidence and documentation
 
@@ -27,7 +37,6 @@ This file is the project-specific, portable guide for Trace, the working name fo
 - Do not call compiled artifacts or synthetic checks "device verified." Final device, instrumentation, and upgrade acceptance remain pending.
 - Never invent test results, tool invocation, runtime behavior, or release status. Keep docs accurate to the source of truth and update them alongside code, with public links only, no license change, and no private links.
 - Do not hard-code an intermediate development commit as a release. The exact final build report is provided on release with source commit, executed test counts, signing, checksum, and acceptance status.
-- Current evidence: verified development source `a80cc314b484ec275f5d44f8123e9e4da7e426e5` built with Gradle successfully in 1m29s and passed 209/209 JVM tests across 19 suites with zero failures, errors, or skips; the AndroidTest APK was compiled only. The 22 source-extracted SQLite checks were earlier preview.2 evidence. The release test report is authoritative for final verification.
 - Maintain concrete project docs after actual changes. Keep active engineering docs concise and English-only; preserve history and localization.
 
 ## Build and verification

@@ -6,6 +6,8 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +16,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class LifeDatabaseMigrationTest {
     @Test
-    fun migrate1To5PreservesNotesTasksAndMigratesDoing() {
+    fun migrate1To7PreservesNotesTasksAndMigratesDoing() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dbName = "lifelab-migration-test-${System.nanoTime()}.db"
         var v1Helper: SupportSQLiteOpenHelper? = null
@@ -22,23 +24,7 @@ class LifeDatabaseMigrationTest {
         try {
             val callback = object : SupportSQLiteOpenHelper.Callback(1) {
                 override fun onCreate(db: SupportSQLiteDatabase) {
-                    db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `notes` (" +
-                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-                            "`title` TEXT NOT NULL, " +
-                            "`body` TEXT NOT NULL, " +
-                            "`starred` INTEGER NOT NULL, " +
-                            "`updatedAt` INTEGER NOT NULL)"
-                    )
-                    db.execSQL(
-                        "CREATE TABLE IF NOT EXISTS `tasks` (" +
-                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-                            "`title` TEXT NOT NULL, " +
-                            "`summary` TEXT NOT NULL, " +
-                            "`body` TEXT NOT NULL, " +
-                            "`starred` INTEGER NOT NULL, " +
-                            "`status` TEXT NOT NULL)"
-                    )
+                    createV1(db)
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -73,11 +59,28 @@ class LifeDatabaseMigrationTest {
                     LifeDatabase.MIGRATION_1_2,
                     LifeDatabase.MIGRATION_2_3,
                     LifeDatabase.MIGRATION_3_4,
-                    LifeDatabase.MIGRATION_4_5
+                    LifeDatabase.MIGRATION_4_5,
+                    LifeDatabase.MIGRATION_5_6,
+                    LifeDatabase.MIGRATION_6_7,
+                    LifeDatabase.MIGRATION_7_8,
+                    LifeDatabase.MIGRATION_8_9, LifeDatabase.MIGRATION_9_10, LifeDatabase.MIGRATION_10_11, LifeDatabase.MIGRATION_11_12, LifeDatabase.MIGRATION_12_13
                 )
                 .allowMainThreadQueries()
                 .build()
             val db = roomDb.openHelper.writableDatabase
+            assertEquals(13, db.version)
+
+            listOf("notes" to 1, "tasks" to 2).forEach { (table, expectedCount) ->
+                db.query("SELECT lifecycle, lifecycleRevision, trashedAt, trashOrigin FROM `$table`").use { cursor ->
+                    assertEquals(expectedCount, cursor.count)
+                    while (cursor.moveToNext()) {
+                        assertEquals("active", cursor.getString(0))
+                        assertEquals(0, cursor.getInt(1))
+                        assertTrue(cursor.isNull(2))
+                        assertTrue(cursor.isNull(3))
+                    }
+                }
+            }
 
             db.query(
                 "SELECT `id`, `title`, `body`, `starred`, `updatedAt` " +
@@ -255,6 +258,16 @@ class LifeDatabaseMigrationTest {
             db.execSQL(
                 "INSERT INTO `task_lists` (`id`, `name`) VALUES ('list-1', 'Synthetic List')"
             )
+            listOf("note_folders", "task_lists").forEach { table ->
+                db.query("SELECT lifecycle, lifecycleRevision, trashedAt, trashOrigin FROM `$table`").use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("active", cursor.getString(0))
+                    assertEquals(0, cursor.getInt(1))
+                    assertTrue(cursor.isNull(2))
+                    assertTrue(cursor.isNull(3))
+                    assertTrue(!cursor.moveToNext())
+                }
+            }
             db.execSQL("UPDATE `notes` SET `folderId` = 'folder-1' WHERE `id` = 1")
             db.execSQL("UPDATE `tasks` SET `listId` = 'list-1' WHERE `id` = 2")
 
@@ -321,6 +334,90 @@ class LifeDatabaseMigrationTest {
             roomDb?.close()
             v1Helper?.close()
             context.deleteDatabase(dbName)
+        }
+    }
+
+    private fun createV1(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `notes` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`body` TEXT NOT NULL, " +
+                "`starred` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `tasks` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`summary` TEXT NOT NULL, " +
+                "`body` TEXT NOT NULL, " +
+                "`starred` INTEGER NOT NULL, " +
+                "`status` TEXT NOT NULL)"
+        )
+    }
+
+    @Test fun populatedPreviewAndSchemaSixUpgradePreserveRowsAndJournalAcrossReopen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (version in listOf(5, 6)) {
+            val name = "synthetic-lifecycle-$version-${System.nanoTime()}.db"
+            val callback = object : SupportSQLiteOpenHelper.Callback(version) {
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    createV1(db)
+                    LifeDatabase.MIGRATION_1_2.migrate(db)
+                    LifeDatabase.MIGRATION_2_3.migrate(db)
+                    LifeDatabase.MIGRATION_3_4.migrate(db)
+                    LifeDatabase.MIGRATION_4_5.migrate(db)
+                    db.execSQL("INSERT INTO note_folders VALUES ('p','Parent',NULL), ('r','Root','p')")
+                    db.execSQL("INSERT INTO notes VALUES (41,'Title','Body',1,100,'r')")
+                    db.execSQL("INSERT INTO task_lists VALUES ('l','List')")
+                    db.execSQL("INSERT INTO tasks VALUES (42,'Task','s','b',0,'done','2026-01-01',NULL,NULL,NULL,'l')")
+                    db.execSQL("INSERT INTO subtasks VALUES (43,42,'Child',1,0)")
+                    db.execSQL("INSERT INTO stored_files VALUES ('f','File','text/plain',1,'fixture',1,100)")
+                    db.execSQL("INSERT INTO stored_file_chunks VALUES ('f',0,X'61')")
+                    if (version == 6) {
+                        LifeDatabase.MIGRATION_5_6.migrate(db)
+                        db.execSQL("UPDATE notes SET lifecycle='archived', lifecycleRevision=3")
+                    }
+                }
+            }
+            fun open() = Room.databaseBuilder(context, LifeDatabase::class.java, name)
+                .addMigrations(LifeDatabase.MIGRATION_5_6, LifeDatabase.MIGRATION_6_7, LifeDatabase.MIGRATION_7_8, LifeDatabase.MIGRATION_8_9, LifeDatabase.MIGRATION_9_10, LifeDatabase.MIGRATION_10_11, LifeDatabase.MIGRATION_11_12, LifeDatabase.MIGRATION_12_13)
+                .build()
+            try {
+                val config = SupportSQLiteOpenHelper.Configuration.builder(context).name(name).callback(callback).build()
+                FrameworkSQLiteOpenHelperFactory().create(config).use { it.writableDatabase }
+                val state = if (version == 5) "active" else "archived"
+                val revision = if (version == 5) 0 else 3
+                val original = Note(41, "Title", "Body", true, 100, "r", state, revision)
+                val upgraded = open()
+                try {
+                    val db = upgraded
+                    assertEquals(original, db.noteDao().observeAll().first().single())
+                    assertEquals(TrashRetention.NEVER, RetentionRepository(db).observe().first())
+                    val repo = LifecycleRepository(db)
+                    val root = db.lifecycleDao().folders().single { it.id == "r" }
+                    repo.trash(repo.previewTrash(root.lifecycleRef()))
+                } finally { upgraded.close() }
+                val db = open()
+                try {
+                    val root = db.noteFolderDao().observeByLifecycle("trash").first().single()
+                    LifecycleRepository(db).restoreCollection(root.lifecycleRef())
+                    assertEquals(original.copy(lifecycleRevision = revision + 2), db.noteDao().observeAll().first().single())
+                    val task = db.taskDao().observeAll().first().single()
+                    assertEquals("l", task.listId)
+                    assertEquals("done", task.status)
+                    assertEquals("2026-01-01", task.plannedDate)
+                    assertEquals(0L, task.writeRevision)
+                    assertEquals(Subtask(43, 42, "Child", true, 0), db.subtaskDao().getForTask(42).single())
+                    assertEquals(97, db.storedFileDao().getChunks("f").single().bytes.single().toInt())
+                    db.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertTrue(!it.moveToFirst()) }
+                } finally { db.close() }
+            } finally {
+                context.deleteDatabase(name)
+            }
         }
     }
 }

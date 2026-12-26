@@ -13,8 +13,8 @@ android {
         applicationId = "com.unravel.lifelab.test.native"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-native-preview.3"
+        versionCode = 8
+        versionName = "0.4.0-native-preview.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

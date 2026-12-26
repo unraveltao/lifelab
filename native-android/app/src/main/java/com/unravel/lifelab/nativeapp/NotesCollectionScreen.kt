@@ -1,19 +1,18 @@
 package com.unravel.lifelab.nativeapp
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,17 +28,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val KEY_ALL = "all"
@@ -48,21 +43,26 @@ private const val KEY_FAVORITES = "favorites"
 private const val KEY_FOLDER_PREFIX = "folder:"
 
 @Composable
-fun NotesCollectionScreen(
+internal fun NotesCollectionScreen(
+    actions: LifecycleActions,
     dao: NoteDao,
     folderDao: NoteFolderDao,
     selectedKey: String,
     onSelectedKeyChange: (String) -> Unit,
     onOpen: (Note) -> Unit,
 ) {
-    val notesFlow = remember(dao) { dao.observeAll() }
-    val foldersFlow: Flow<List<NoteFolder>?> = remember(folderDao) {
-        folderDao.observeAll().map<List<NoteFolder>, List<NoteFolder>?> { it }
-    }
-    val notes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val foldersState by foldersFlow.collectAsStateWithLifecycle(initialValue = null)
+    val records = lifecycleRows(dao, dao::observeByLifecycle)
+    val notes = records.orEmpty()
+    val foldersState = collectionRows(folderDao, folderDao::observeByLifecycle)
     val foldersLoaded = foldersState != null
-    val folders = foldersState.orEmpty()
+    val folders = remember(foldersState) { foldersState.orEmpty().filter { it.lifecycle == LifecycleState.ACTIVE } }
+    val destinations = remember(foldersState) {
+        val trash = foldersState.orEmpty().filter { it.lifecycle == LifecycleState.TRASH }
+        LifecycleDestinations(
+            trash = trashCollections(trash.map { TrashCollection(it.lifecycleRef(), it.name) }),
+            folders = CollectionLogic.eligibleFolders(folders),
+        )
+    }
     val scope = rememberCoroutineScope()
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -76,72 +76,52 @@ fun NotesCollectionScreen(
     var renameName by remember { mutableStateOf("") }
     var renameError by remember { mutableStateOf<String?>(null) }
 
-    var deleteTarget by remember { mutableStateOf<NoteFolder?>(null) }
-
-    val visibleFolders = folders.filter { it.name.isNotBlank() }
     val selectedFolder = if (selectedKey.startsWith(KEY_FOLDER_PREFIX)) {
         folders.firstOrNull { it.id == selectedKey.removePrefix(KEY_FOLDER_PREFIX) }
     } else {
         null
     }
     val effectiveKey = when {
+        selectedKey == CollectionDrawerModel.ARCHIVE_KEY || selectedKey == CollectionDrawerModel.TRASH_KEY -> selectedKey
         selectedKey == KEY_ALL || selectedKey == KEY_UNCLASSIFIED || selectedKey == KEY_FAVORITES -> selectedKey
         selectedFolder != null -> selectedKey
         !foldersLoaded && selectedKey.startsWith(KEY_FOLDER_PREFIX) -> selectedKey
         else -> KEY_ALL
     }
-    val isLoadingCollection = !foldersLoaded && effectiveKey.startsWith(KEY_FOLDER_PREFIX)
+    val isLoadingCollection = records == null || !foldersLoaded
+    val showingTrash = effectiveKey == CollectionDrawerModel.TRASH_KEY
+    val trashedCollections = if (showingTrash && !isLoadingCollection) destinations.trash.values.toList() else emptyList()
 
     LaunchedEffect(effectiveKey, selectedKey) {
-        if (effectiveKey != selectedKey) onSelectedKeyChange(effectiveKey)
-    }
-
-    val filteredNotes = when {
-        isLoadingCollection -> emptyList()
-        effectiveKey == KEY_ALL -> CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.ALL)
-        effectiveKey == KEY_UNCLASSIFIED -> CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.UNCLASSIFIED)
-        effectiveKey == KEY_FAVORITES -> CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.FAVORITES)
-        else -> selectedFolder?.let {
-            CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.CUSTOM, it.id)
-        } ?: emptyList()
-    }
-
-    val entries = buildList {
-        add(
-            CollectionDrawerEntry(
-                key = KEY_ALL,
-                label = "All notes",
-                count = CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.ALL).size,
-            )
-        )
-        add(
-            CollectionDrawerEntry(
-                key = KEY_UNCLASSIFIED,
-                label = "Unclassified",
-                count = CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.UNCLASSIFIED).size,
-            )
-        )
-        add(
-            CollectionDrawerEntry(
-                key = KEY_FAVORITES,
-                label = "Favorites",
-                count = CollectionLogic.filterNotes(notes, CollectionLogic.NoteFilter.FAVORITES).size,
-            )
-        )
-        visibleFolders.forEach { folder ->
-            add(
-                CollectionDrawerEntry(
-                    key = KEY_FOLDER_PREFIX + folder.id,
-                    label = folder.name.trim(),
-                    count = CollectionLogic.filterNotes(
-                        notes,
-                        CollectionLogic.NoteFilter.CUSTOM,
-                        folder.id,
-                    ).size,
-                    custom = true,
-                )
-            )
+        if (effectiveKey != selectedKey) {
+            actions.clearSelection()
+            onSelectedKeyChange(effectiveKey)
         }
+    }
+
+    val filter = when (effectiveKey) {
+        KEY_ALL -> CollectionLogic.NoteFilter.ALL
+        KEY_UNCLASSIFIED -> CollectionLogic.NoteFilter.UNCLASSIFIED
+        KEY_FAVORITES -> CollectionLogic.NoteFilter.FAVORITES
+        CollectionDrawerModel.ARCHIVE_KEY -> CollectionLogic.NoteFilter.ARCHIVE
+        CollectionDrawerModel.TRASH_KEY -> CollectionLogic.NoteFilter.TRASH
+        else -> CollectionLogic.NoteFilter.CUSTOM
+    }
+    val filteredNotes = remember(notes, effectiveKey, isLoadingCollection) {
+        if (isLoadingCollection) emptyList() else CollectionLogic.filterNotes(notes, filter, selectedFolder?.id)
+    }
+
+    var expandedIds by remember { mutableStateOf(emptySet<String>()) }
+    var drawerOpenRevision by remember { mutableStateOf(0) }
+
+    LaunchedEffect(foldersState, effectiveKey, drawerOpenRevision) {
+        if (foldersLoaded) {
+            val revealed = CollectionDrawerModel.expandedNoteIds(folders, effectiveKey, expandedIds)
+            if (revealed != expandedIds) expandedIds = revealed
+        }
+    }
+    val model = remember(notes, foldersState, effectiveKey, expandedIds) {
+        CollectionDrawerModel.notes(notes, foldersState.orEmpty(), effectiveKey, expandedIds)
     }
 
     fun folderFor(key: String): NoteFolder? {
@@ -156,7 +136,7 @@ fun NotesCollectionScreen(
         errorMessage = null
         scope.launch {
             try {
-                check(dao.toggleStar(note.id, System.currentTimeMillis()) == 1) { "Note is unavailable." }
+                check(dao.toggleStar(note.id, System.currentTimeMillis(), note.lifecycleRevision, note.writeRevision) == 1) { "Note is unavailable." }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -169,15 +149,27 @@ fun NotesCollectionScreen(
 
     CollectionDrawer(
         title = "Notes",
-        entries = entries,
+        model = model,
+        onToggleExpand = { key ->
+            CollectionDrawerModel.folderIdFromKey(key)?.let { id ->
+                val canExpand = NoteFolderTree.build(folders).rowFor(id)?.hasChildren == true
+                if (canExpand) expandedIds = if (id in expandedIds) expandedIds - id else expandedIds + id
+            }
+        },
+        onDrawerOpened = { drawerOpenRevision++ },
         selectedKey = effectiveKey,
-        onSelect = { key -> onSelectedKeyChange(key) },
+        onSelect = { key ->
+            actions.clearSelection()
+            onSelectedKeyChange(key)
+        },
         onCreate = {
+            actions.clearSelection()
             createName = ""
             createError = null
             showCreateDialog = true
         },
         onRename = { key ->
+            actions.clearSelection()
             val folder = folderFor(key)
             if (folder != null) {
                 renameName = folder.name
@@ -185,16 +177,11 @@ fun NotesCollectionScreen(
                 renameTarget = folder
             }
         },
-        onDelete = { key ->
-            val folder = folderFor(key)
-            if (folder != null) {
-                val hasChildren = folders.any { it.parentId == folder.id }
-                if (hasChildren) {
-                    errorMessage = "Cannot delete \"${folder.name}\": it has subfolders. Delete or move them first."
-                } else {
-                    errorMessage = null
-                    deleteTarget = folder
-                }
+        onTrash = { key ->
+            actions.clearSelection()
+            folderFor(key)?.let { target ->
+                val label = model.customEntries.find { it.key == key }?.label ?: target.name
+                actions.preview(target.lifecycleRef(), label)
             }
         },
     ) {
@@ -228,7 +215,11 @@ fun NotesCollectionScreen(
                 }
             }
 
-            if (filteredNotes.isEmpty()) {
+            val visible = remember(filteredNotes, isLoadingCollection, actions.selection != null) {
+                if (isLoadingCollection || actions.selection == null) null else filteredNotes.map { it.lifecycleRef() }
+            }
+            SelectionControls(actions, effectiveKey, visible, destinations)
+            if (filteredNotes.isEmpty() && trashedCollections.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -238,8 +229,10 @@ fun NotesCollectionScreen(
                     Text(
                         text = when {
                             isLoadingCollection -> "Loading…"
+                            showingTrash -> "Trash is empty."
+                            effectiveKey == CollectionDrawerModel.ARCHIVE_KEY -> "Archive is empty."
                             effectiveKey == KEY_ALL -> "No notes yet."
-                            effectiveKey == KEY_UNCLASSIFIED -> "No unclassified notes."
+                            effectiveKey == KEY_UNCLASSIFIED -> "Inbox is empty."
                             effectiveKey == KEY_FAVORITES -> "No favorite notes yet."
                             else -> "No notes in this collection."
                         },
@@ -253,12 +246,22 @@ fun NotesCollectionScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    items(trashedCollections, key = { "collection:${it.ref.key.itemId}" }) {
+                        TrashCollectionRow(it, actions, destinations)
+                    }
                     items(filteredNotes, key = { it.id }) { note ->
-                        NoteRow(
-                            note = note,
+                        LifecycleRecordRow(
+                            ref = note.lifecycleRef(),
+                            title = note.title.ifBlank { "(untitled)" },
+                            filter = effectiveKey,
+                            actions = actions,
+                            destinations = destinations,
+                            enabled = !isBusy,
                             onOpen = { onOpen(note) },
-                            onToggleStar = { toggleStar(note) },
-                        )
+                            preview = { Text(note.body) },
+                        ) { editable ->
+                            NoteRow(note, editable, enabled = !isBusy && !actions.busy, onToggleStar = { toggleStar(note) })
+                        }
                     }
                 }
             }
@@ -377,7 +380,7 @@ fun NotesCollectionScreen(
                                     if (current == null) {
                                         renameTarget = null
                                     } else {
-                                        folderDao.update(current.copy(name = name))
+                                        folderDao.update(target.copy(name = name))
                                         renameTarget = null
                                         renameName = ""
                                     }
@@ -403,104 +406,41 @@ fun NotesCollectionScreen(
             },
         )
     }
-
-    deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete collection") },
-            text = {
-                Text(
-                    "Delete \"${target.name}\"? Notes in this collection are preserved and become unclassified. No notes will be deleted."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!isBusy) {
-                            val current = folders.firstOrNull { it.id == target.id }
-                            if (current == null) {
-                                deleteTarget = null
-                            } else if (folders.any { it.parentId == current.id }) {
-                                deleteTarget = null
-                                errorMessage = "Cannot delete \"${current.name}\": it has subfolders. Delete or move them first."
-                            } else {
-                                isBusy = true
-                                errorMessage = null
-                                scope.launch {
-                                    try {
-                                        folderDao.delete(current)
-                                        deleteTarget = null
-                                        if (effectiveKey == KEY_FOLDER_PREFIX + current.id) {
-                                            onSelectedKeyChange(KEY_ALL)
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        deleteTarget = null
-                                        errorMessage = e.message ?: "Could not delete collection"
-                                    } finally {
-                                        isBusy = false
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable
-private fun NoteRow(
+private fun RowScope.NoteRow(
     note: Note,
-    onOpen: () -> Unit,
+    editable: Boolean,
+    enabled: Boolean,
     onToggleStar: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onOpen)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
+    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+        Text(
+            text = note.title.ifBlank { "(untitled)" },
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (note.body.isNotBlank()) {
             Text(
-                text = note.title.ifBlank { "(untitled)" },
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                text = note.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (note.body.isNotBlank()) {
-                Text(
-                    text = note.body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-        TextButton(
-            onClick = onToggleStar,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.size(48.dp).semantics {
-                contentDescription = if (note.starred) "Unstar note" else "Star note"
-            },
-        ) {
-            FavoriteGlyph(starred = note.starred)
-        }
+    }
+    if (editable) TextButton(
+        onClick = onToggleStar,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.size(48.dp).semantics {
+            contentDescription = if (note.starred) "Unstar note" else "Star note"
+        },
+    ) {
+        FavoriteGlyph(starred = note.starred)
     }
 }

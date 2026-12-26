@@ -77,6 +77,7 @@ fun NoteFolderMoveSheet(
     onCancel: () -> Unit,
     onMove: (String?) -> Unit,
     onCreateFolder: suspend (name: String, parentId: String?) -> NoteFolderCreateResult,
+    mixedParents: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var isCreating by remember { mutableStateOf(false) }
@@ -92,7 +93,8 @@ fun NoteFolderMoveSheet(
         confirmValueChange = { !latestBusy },
     )
 
-    var selectedId by rememberSaveable(currentId) { mutableStateOf(currentId) }
+    var picked by rememberSaveable(currentId, mixedParents) { mutableStateOf(!mixedParents) }
+    var selectedId by rememberSaveable(currentId, mixedParents) { mutableStateOf(currentId) }
     var expandedIds by remember(currentId) { mutableStateOf(emptySet<String>()) }
     var expansionInitialized by remember(currentId) { mutableStateOf(false) }
 
@@ -104,7 +106,7 @@ fun NoteFolderMoveSheet(
 
     LaunchedEffect(tree, currentId, expansionInitialized) {
         if (!expansionInitialized && tree != null) {
-            expandedIds = tree.initialExpandedIds(currentId)
+            expandedIds = tree.initialExpandedIds(currentId) + tree.initialExpandedIds(selectedId)
             expansionInitialized = true
         }
     }
@@ -126,7 +128,7 @@ fun NoteFolderMoveSheet(
 
     val safeCurrentLabel = currentLabel.trim().ifEmpty { "this folder" }
     val safeError = errorMessage?.trim()?.ifEmpty { SAFE_MOVE_ERROR }
-    val canConfirm = NoteFolderMoveUi.canConfirm(currentId, selectedId, tree, busy)
+    val canConfirm = picked && NoteFolderMoveUi.canConfirm(currentId, selectedId, tree, busy, mixedParents)
     val showMissing = NoteFolderMoveUi.shouldShowMissing(tree, selectedId, pendingCreatedId)
     val showPending = NoteFolderMoveUi.shouldShowPending(tree, pendingCreatedId)
     val visibleRows = remember(tree, expandedIds) {
@@ -290,10 +292,10 @@ fun NoteFolderMoveSheet(
                             hasChildren = false,
                             expanded = false,
                             fallback = false,
-                            isSelected = selectedId == null,
+                            isSelected = picked && selectedId == null,
                             enabled = !busy,
-                            description = "Unclassified, root destination",
-                            onSelect = { if (!busy) { selectedId = null; pendingCreatedId = null } },
+                            description = "Inbox, root destination",
+                            onSelect = { if (!busy) { picked = true; selectedId = null; pendingCreatedId = null } },
                             onToggle = null,
                         )
                     }
@@ -303,7 +305,7 @@ fun NoteFolderMoveSheet(
                     ) { row ->
                         val displayLabel = NoteFolderMoveUi.displayLabel(row.label)
                         val displayPath = NoteFolderMoveUi.displayPath(row)
-                        val showPath = duplicateLabels.contains(displayLabel)
+                        val showPath = displayLabel == NoteFolderMoveUi.ROOT_LABEL || duplicateLabels.contains(displayLabel)
                         val expanded = expandedIds.contains(row.id)
                         NoteFolderDestinationRow(
                             label = displayLabel,
@@ -315,7 +317,7 @@ fun NoteFolderMoveSheet(
                             isSelected = selectedId == row.id,
                             enabled = !busy,
                             description = NoteFolderMoveUi.rowContentDescription(row, currentId),
-                            onSelect = { if (!busy) { selectedId = row.id; pendingCreatedId = null } },
+                            onSelect = { if (!busy) { picked = true; selectedId = row.id; pendingCreatedId = null } },
                             onToggle = if (row.hasChildren) {
                                 {
                                     if (!busy) {
@@ -378,6 +380,7 @@ fun NoteFolderMoveSheet(
                     try {
                         when (val result = latestOnCreateFolder(trimmed, parentId)) {
                             is NoteFolderCreateResult.Created -> {
+                                picked = true
                                 selectedId = result.folder.id
                                 val parent = result.folder.parentId
                                 if (parent != null) expandedIds = expandedIds + parent
@@ -581,7 +584,7 @@ private fun NoteFolderCreateDialog(
     val trimmed = name.trim()
     val parentId = if (initialParentId == null || createAtRoot) null else initialParentId
     val parentContext = when {
-        initialParentId == null || createAtRoot -> "Create at root (Unclassified)"
+        initialParentId == null || createAtRoot -> "Create at root (Inbox)"
         else -> "Inside ${initialParentPath ?: initialParentId}"
     }
     val canCreate = !busy && trimmed.isNotEmpty()
@@ -642,7 +645,7 @@ private fun NoteFolderCreateDialog(
                                 enabled = !busy,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Create at root (Unclassified)")
+                            Text("Create at root (Inbox)")
                         }
                     }
                 }

@@ -1,9 +1,10 @@
 package com.unravel.lifelab.nativeapp
 
 import android.content.Context
+import android.os.Build
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
-import androidx.room.Delete
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -12,6 +13,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -24,13 +26,29 @@ import kotlinx.coroutines.flow.Flow
 data class NoteFolder(
     @PrimaryKey val id: String,
     val name: String,
-    val parentId: String? = null
+    val parentId: String? = null,
+    @ColumnInfo(name = "lifecycle", defaultValue = "'active'")
+    val lifecycle: String = "active",
+    @ColumnInfo(name = "lifecycleRevision", defaultValue = "0")
+    val lifecycleRevision: Int = 0,
+    @ColumnInfo(name = "trashedAt")
+    val trashedAt: Long? = null,
+    @ColumnInfo(name = "trashOrigin")
+    val trashOrigin: String? = null
 )
 
 @Entity(tableName = "task_lists")
 data class TaskList(
     @PrimaryKey val id: String,
-    val name: String
+    val name: String,
+    @ColumnInfo(name = "lifecycle", defaultValue = "'active'")
+    val lifecycle: String = "active",
+    @ColumnInfo(name = "lifecycleRevision", defaultValue = "0")
+    val lifecycleRevision: Int = 0,
+    @ColumnInfo(name = "trashedAt")
+    val trashedAt: Long? = null,
+    @ColumnInfo(name = "trashOrigin")
+    val trashOrigin: String? = null
 )
 
 @Entity(
@@ -51,7 +69,17 @@ data class Note(
     val body: String,
     val starred: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
-    val folderId: String? = null
+    val folderId: String? = null,
+    @ColumnInfo(name = "lifecycle", defaultValue = "'active'")
+    val lifecycle: String = "active",
+    @ColumnInfo(name = "lifecycleRevision", defaultValue = "0")
+    val lifecycleRevision: Int = 0,
+    @ColumnInfo(name = "trashedAt")
+    val trashedAt: Long? = null,
+    @ColumnInfo(name = "trashOrigin")
+    val trashOrigin: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val writeRevision: Long = 0
 )
 
 @Entity(
@@ -77,7 +105,17 @@ data class Task(
     val plannedTime: String? = null,
     val deadlineDate: String? = null,
     val deadlineTime: String? = null,
-    val listId: String? = null
+    val listId: String? = null,
+    @ColumnInfo(name = "lifecycle", defaultValue = "'active'")
+    val lifecycle: String = "active",
+    @ColumnInfo(name = "lifecycleRevision", defaultValue = "0")
+    val lifecycleRevision: Int = 0,
+    @ColumnInfo(name = "trashedAt")
+    val trashedAt: Long? = null,
+    @ColumnInfo(name = "trashOrigin")
+    val trashOrigin: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val writeRevision: Long = 0
 )
 
 @Entity(
@@ -97,112 +135,29 @@ data class Subtask(
     val taskId: Long,
     val title: String,
     val done: Boolean = false,
-    val position: Int = 0
+    val position: Int = 0,
+    val removedAt: Long? = null
 )
 
 @Dao
-interface NoteDao {
-    @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
-    fun observeAll(): Flow<List<Note>>
-
-    @Insert
-    suspend fun insert(note: Note): Long
-
-    @Query("UPDATE notes SET title = :title, body = :body, starred = :starred, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateEditedContent(id: Long, title: String, body: String, starred: Boolean, updatedAt: Long): Int
-
-    @Query("UPDATE notes SET starred = NOT starred, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun toggleStar(id: Long, updatedAt: Long): Int
-
-    @Query("UPDATE notes SET folderId = :target WHERE id = :id AND folderId IS :expected AND (:target IS NULL OR EXISTS(SELECT 1 FROM note_folders WHERE id = :target))")
-    suspend fun moveCollection(id: Long, expected: String?, target: String?): Int
-
-    @Delete
-    suspend fun delete(note: Note)
-}
-
-@Dao
-interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY starred DESC, id DESC")
-    fun observeAll(): Flow<List<Task>>
-
-    @Insert
-    suspend fun insert(task: Task): Long
-
-    @Query("UPDATE tasks SET title = :title, summary = :summary, body = :body, starred = :starred WHERE id = :id")
-    suspend fun updateEditedContent(id: Long, title: String, summary: String, body: String, starred: Boolean): Int
-
-    @Query("UPDATE tasks SET starred = NOT starred WHERE id = :id")
-    suspend fun toggleStar(id: Long): Int
-
-    @Query("UPDATE tasks SET status = :status WHERE id = :id")
-    suspend fun setStatus(id: Long, status: String): Int
-
-    @Query("UPDATE tasks SET listId = :target WHERE id = :id AND listId IS :expected AND (:target IS NULL OR EXISTS(SELECT 1 FROM task_lists WHERE id = :target))")
-    suspend fun moveCollection(id: Long, expected: String?, target: String?): Int
-
-    @Delete
-    suspend fun delete(task: Task)
-}
-
-@Dao
 interface SubtaskDao {
-    @Query("SELECT * FROM subtasks WHERE taskId = :taskId ORDER BY position ASC, id ASC")
+    @Query("SELECT * FROM subtasks WHERE taskId = :taskId AND removedAt IS NULL ORDER BY position ASC, id ASC")
     fun observeForTask(taskId: Long): Flow<List<Subtask>>
 
-    @Query("SELECT * FROM subtasks WHERE taskId = :taskId ORDER BY position ASC, id ASC")
+    @Query("SELECT * FROM subtasks WHERE taskId = :taskId AND removedAt IS NULL ORDER BY position ASC, id ASC")
     suspend fun getForTask(taskId: Long): List<Subtask>
 
-    @Query("SELECT * FROM subtasks ORDER BY taskId ASC, position ASC, id ASC")
+    @Query("SELECT * FROM subtasks WHERE removedAt IS NULL ORDER BY taskId ASC, position ASC, id ASC")
     fun observeAll(): Flow<List<Subtask>>
 
     @Insert
     suspend fun insert(subtask: Subtask): Long
 
-    @Insert
-    suspend fun insertAll(subtasks: List<Subtask>)
-
     @Update
-    suspend fun update(subtask: Subtask)
+    suspend fun update(subtask: Subtask): Int
 
-    @Delete
-    suspend fun delete(subtask: Subtask)
-
-    @Query("DELETE FROM subtasks WHERE taskId = :taskId")
-    suspend fun deleteForTask(taskId: Long)
-}
-
-@Dao
-interface NoteFolderDao {
-    @Query("SELECT * FROM note_folders ORDER BY name ASC, id ASC")
-    fun observeAll(): Flow<List<NoteFolder>>
-
-    @Query("SELECT EXISTS(SELECT 1 FROM note_folders WHERE id = :id)")
-    suspend fun exists(id: String): Boolean
-
-    @Insert
-    suspend fun insert(folder: NoteFolder)
-
-    @Update
-    suspend fun update(folder: NoteFolder)
-
-    @Delete
-    suspend fun delete(folder: NoteFolder)
-}
-
-@Dao
-interface TaskListDao {
-    @Query("SELECT * FROM task_lists ORDER BY name ASC, id ASC")
-    fun observeAll(): Flow<List<TaskList>>
-
-    @Insert
-    suspend fun insert(list: TaskList)
-
-    @Update
-    suspend fun update(list: TaskList)
-
-    @Delete
-    suspend fun delete(list: TaskList)
+    @Query("UPDATE subtasks SET removedAt = :removedAt WHERE taskId = :taskId AND id = :id AND removedAt IS NULL")
+    suspend fun retire(taskId: Long, id: Long, removedAt: Long): Int
 }
 
 @Database(
@@ -216,12 +171,50 @@ interface TaskListDao {
         LegacyImportChunk::class,
         LegacyIdMap::class,
         StoredFile::class,
-        StoredFileChunk::class
+        StoredFileChunk::class,
+        LifecycleEvent::class,
+        LifecycleMember::class,
+        RetentionSetting::class,
+        FinanceAccountRow::class,
+        FinanceCategoryRow::class,
+        FinanceBatch::class,
+        FinanceTarget::class,
+        FinanceRevision::class,
+        RecordEdge::class,
+        MetricVersion::class,
+        MetricDisplay::class,
+        MetricReading::class,
+        PersonalBatch::class,
+        PersonalTarget::class,
+        PersonalRevision::class,
+        FitnessExerciseRow::class,
+        FitnessPlanRow::class,
+        FitnessPlanExerciseRow::class,
+        FitnessSessionRow::class,
+        FitnessSessionSnapshotRow::class,
+        LabExperimentRow::class,
+        LabSessionRow::class,
+        InsightsNoteReceipt::class
     ],
-    version = 5,
+    version = 13,
     exportSchema = false
 )
+@TypeConverters(LedgerTypes::class)
 abstract class LifeDatabase : RoomDatabase() {
+    internal abstract fun financeDao(): FinanceDao
+
+    internal abstract fun metricDao(): MetricDao
+
+    internal abstract fun personalDao(): PersonalDao
+
+    internal abstract fun fitnessDao(): FitnessDao
+
+    internal abstract fun labDao(): LabDao
+
+    internal abstract fun insightsDao(): InsightsNoteReceiptDao
+
+    abstract fun lifecycleDao(): LifecycleDao
+
     abstract fun noteDao(): NoteDao
 
     abstract fun taskDao(): TaskDao
@@ -345,19 +338,87 @@ abstract class LifeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf("notes", "tasks", "note_folders", "task_lists").forEach { table ->
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `lifecycle` TEXT NOT NULL DEFAULT 'active'")
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `lifecycleRevision` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `trashedAt` INTEGER")
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `trashOrigin` TEXT")
+                }
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN writeRevision INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN writeRevision INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE lifecycle_events (" +
+                        "eventId INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, action TEXT NOT NULL, " +
+                        "occurredAt INTEGER NOT NULL, root_kind TEXT, root_itemId TEXT, " +
+                        "memberCount INTEGER NOT NULL, undoOf INTEGER)"
+                )
+                db.execSQL(
+                    "CREATE TABLE lifecycle_members (" +
+                        "eventId INTEGER NOT NULL, kind TEXT NOT NULL, itemId TEXT NOT NULL, " +
+                        "old_lifecycle TEXT NOT NULL, old_lifecycleRevision INTEGER NOT NULL, " +
+                        "old_trashedAt INTEGER, old_trashOrigin TEXT, old_parentId TEXT, old_writeRevision INTEGER NOT NULL, " +
+                        "new_lifecycle TEXT NOT NULL, new_lifecycleRevision INTEGER NOT NULL, " +
+                        "new_trashedAt INTEGER, new_trashOrigin TEXT, new_parentId TEXT, new_writeRevision INTEGER NOT NULL, " +
+                        "PRIMARY KEY(eventId, kind, itemId), " +
+                        "FOREIGN KEY(eventId) REFERENCES lifecycle_events(eventId) ON UPDATE NO ACTION ON DELETE NO ACTION)"
+                )
+                db.execSQL(
+                    "CREATE INDEX index_lifecycle_members_kind_itemId_eventId " +
+                        "ON lifecycle_members(kind, itemId, eventId)"
+                )
+                db.execSQL(
+                    "CREATE TABLE trash_retention (" +
+                        "id INTEGER NOT NULL PRIMARY KEY, days INTEGER NOT NULL, enabledAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
+        val MIGRATION_7_8: Migration = FinanceMigration7To8
+        val MIGRATION_8_9: Migration = Migration8To9
+        val MIGRATION_9_10: Migration = Migration9To10
+        val MIGRATION_10_11: Migration = FitnessMigration10To11
+        val MIGRATION_11_12: Migration = LabMigration11To12
+        val MIGRATION_12_13: Migration = InsightsMigration12To13
+
         @Volatile
         private var INSTANCE: LifeDatabase? = null
 
+        private object DurableWrites : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                // Acknowledged ledger and lifecycle commits must survive abrupt device shutdown.
+                // EXTRA includes FULL WAL sync and protects directory changes in rollback mode.
+                val sync = "PRAGMA synchronous = EXTRA"
+                if (db.isExecPerConnectionSQLSupported) {
+                    db.execPerConnectionSQL(sync, null)
+                } else {
+                    // The older framework uses one connection with TRUNCATE below.
+                    db.execSQL(sync)
+                }
+            }
+        }
+
+        internal fun openFile(context: Context, name: String): LifeDatabase {
+            val builder = Room.databaseBuilder(context.applicationContext, LifeDatabase::class.java, name)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                    MIGRATION_11_12, MIGRATION_12_13,
+                )
+                .addCallback(DurableWrites)
+            if (Build.VERSION.SDK_INT < 30) builder.setJournalMode(JournalMode.TRUNCATE)
+            return builder.build()
+        }
+
         fun get(context: Context): LifeDatabase =
             INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    LifeDatabase::class.java,
-                    "lifelab-native.db"
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .build()
-                    .also { INSTANCE = it }
+                INSTANCE ?: openFile(context, "lifelab-native.db").also { INSTANCE = it }
             }
     }
 }

@@ -13,6 +13,8 @@ data class CollectionMoveToken(
     val from: String?,
     val to: String?,
     val generation: Long,
+    val expectedRevision: Int = 0,
+    val eventId: Long? = null,
 )
 
 sealed interface CollectionMoveResult {
@@ -21,14 +23,18 @@ sealed interface CollectionMoveResult {
     data object Rejected : CollectionMoveResult
 }
 
-class CollectionMoveCoordinator(
-    private val compareAndSet: suspend (
-        kind: CollectionRecordKind,
-        id: Long,
-        expected: String?,
-        target: String?,
-    ) -> Int,
+class CollectionMoveCoordinator internal constructor(
+    private val applyMove: suspend (CollectionRecordKind, Long, String?, String?, Int, Long) -> Long?,
+    private val revertMove: suspend (CollectionMoveToken) -> Boolean,
 ) {
+    // Preserve the original in-memory CAS adapter. Room uses the journal-backed constructor.
+    constructor(compareAndSet: suspend (CollectionRecordKind, Long, String?, String?) -> Int) : this(
+        applyMove = { kind, id, expected, target, revision, write ->
+            if (revision == 0 && write == 0L && compareAndSet(kind, id, expected, target) == 1) 0L else null
+        },
+        revertMove = { compareAndSet(it.kind, it.recordId, it.to, it.from) == 1 },
+    )
+
     private data class RecordKey(
         val kind: CollectionRecordKind,
         val recordId: Long,
@@ -43,20 +49,20 @@ class CollectionMoveCoordinator(
         id: Long,
         expected: String?,
         target: String?,
+        expectedRevision: Int = 0,
+        expectedWriteRevision: Long = 0,
     ): CollectionMoveResult = mutex.withLock {
         currentCoroutineContext().ensureActive()
 
-        if (id <= 0L) {
+        if (id <= 0L || expectedRevision < 0 || expectedWriteRevision < 0) {
             return@withLock CollectionMoveResult.Rejected
         }
         if (expected == target) {
             return@withLock CollectionMoveResult.Unchanged
         }
 
-        val affected = compareAndSet(kind, id, expected, target)
-        if (affected != 1) {
-            return@withLock CollectionMoveResult.Rejected
-        }
+        val eventId = applyMove(kind, id, expected, target, expectedRevision, expectedWriteRevision)
+            ?: return@withLock CollectionMoveResult.Rejected
 
         generationCounter += 1L
         val token = CollectionMoveToken(
@@ -65,6 +71,8 @@ class CollectionMoveCoordinator(
             from = expected,
             to = target,
             generation = generationCounter,
+            expectedRevision = expectedRevision,
+            eventId = eventId.takeIf { it > 0 },
         )
         latestTokens[RecordKey(kind, id)] = token
 
@@ -87,17 +95,40 @@ class CollectionMoveCoordinator(
 
         latestTokens.remove(key)
 
-        val affected = compareAndSet(token.kind, token.recordId, token.to, token.from)
-
+        val undone = revertMove(token)
         currentCoroutineContext().ensureActive()
-
-        affected == 1
+        undone
     }
 }
-fun LifeDatabase.collectionMoveCoordinator(): CollectionMoveCoordinator =
-    CollectionMoveCoordinator { kind, id, expected, target ->
-        when (kind) {
-            CollectionRecordKind.NOTE -> noteDao().moveCollection(id, expected, target)
-            CollectionRecordKind.TASK -> taskDao().moveCollection(id, expected, target)
-        }
+
+internal suspend fun LifecycleRepository.moveActive(
+    kind: LifecycleKind, id: Long, expected: String?, target: String?, revision: Int, write: Long,
+): Long? {
+    val ref = LifecycleRef(
+        LifecycleKey(kind, id.toString()),
+        LifecyclePosition(LifecycleSnapshot(LifecycleState.ACTIVE, revision, null, null), expected, write)
+    )
+    return try {
+        move(listOf(ref), target).eventId
+    } catch (_: LifecycleConflict) {
+        null
     }
+}
+
+fun LifeDatabase.collectionMoveCoordinator(): CollectionMoveCoordinator {
+    val repository = LifecycleRepository(this)
+    return CollectionMoveCoordinator(
+        applyMove = { kind, id, expected, target, revision, write ->
+            val recordKind = if (kind == CollectionRecordKind.NOTE) LifecycleKind.NOTE else LifecycleKind.TASK
+            repository.moveActive(recordKind, id, expected, target, revision, write)
+        },
+        revertMove = { token ->
+            try {
+                repository.undo(checkNotNull(token.eventId))
+                true
+            } catch (_: LifecycleConflict) {
+                false
+            }
+        },
+    )
+}

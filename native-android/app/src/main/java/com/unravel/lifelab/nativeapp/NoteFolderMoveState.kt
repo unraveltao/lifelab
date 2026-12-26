@@ -1,7 +1,7 @@
 package com.unravel.lifelab.nativeapp
 
 object NoteFolderMoveUi {
-    const val ROOT_LABEL = "Unclassified"
+    const val ROOT_LABEL = "Inbox"
     const val UNNAMED_FOLDER = "Unnamed folder"
     private const val INDENT_STEP_DP = 16
     private const val MAX_INDENT_DP = 96
@@ -13,21 +13,23 @@ object NoteFolderMoveUi {
 
     fun displayPath(row: NoteFolderTreeRow): String {
         val path = row.displayPath.trim()
-        return path.ifEmpty { displayLabel(row.label) }
+        val label = path.ifEmpty { displayLabel(row.label) }
+        return if (label == ROOT_LABEL) "$label [${row.id}]" else label
     }
 
     fun indentationDp(depth: Int): Int =
         depth.coerceIn(0, MAX_INDENT_DP / INDENT_STEP_DP) * INDENT_STEP_DP
 
     fun isEligibleDestination(tree: NoteFolderTree?, id: String?): Boolean =
-        tree != null && (id == null || tree.rowFor(id) != null)
+        tree != null && (id == null || tree.rowFor(id)?.fallback == false)
 
     fun canConfirm(
         currentId: String?,
         selectedId: String?,
         tree: NoteFolderTree?,
         busy: Boolean,
-    ): Boolean = !busy && tree != null && selectedId != currentId &&
+        mixedParents: Boolean = false,
+    ): Boolean = !busy && tree != null && (mixedParents || selectedId != currentId) &&
         isEligibleDestination(tree, selectedId)
 
     fun shouldShowMissing(

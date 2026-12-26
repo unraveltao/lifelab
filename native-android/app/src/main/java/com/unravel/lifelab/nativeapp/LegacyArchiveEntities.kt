@@ -88,7 +88,22 @@ interface LegacyArchiveDao {
             "(SELECT COUNT(*) FROM subtasks) + " +
             "(SELECT COUNT(*) FROM note_folders) + " +
             "(SELECT COUNT(*) FROM task_lists) + " +
-            "(SELECT COUNT(*) FROM stored_files)"
+            "(SELECT COUNT(*) FROM stored_files) + " +
+            "(SELECT COUNT(*) FROM finance_accounts) + " +
+            "(SELECT COUNT(*) FROM finance_categories) + " +
+            "(SELECT COUNT(*) FROM finance_batches) + " +
+            "(SELECT COUNT(*) FROM finance_targets) + " +
+            "(SELECT COUNT(*) FROM finance_revisions) + " +
+            "(SELECT COUNT(*) FROM record_edges) + " +
+            "(SELECT COUNT(*) FROM metric_versions) + " +
+            "(SELECT COUNT(*) FROM metric_display) + " +
+            "(SELECT COUNT(*) FROM metric_readings) + " +
+            "(SELECT COUNT(*) FROM personal_batches) + " +
+            "(SELECT COUNT(*) FROM personal_targets) + " +
+            "(SELECT COUNT(*) FROM personal_revisions)"
     )
     suspend fun nativeRecordCount(): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM lifecycle_events)")
+    suspend fun hasLifecycleHistory(): Boolean
 }

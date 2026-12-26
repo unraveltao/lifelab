@@ -35,20 +35,21 @@ class CollectionMoveRoomTest {
             val coordinator = db.collectionMoveCoordinator()
             val n = (coordinator.move(CollectionRecordKind.NOTE, noteId, "a", "b") as CollectionMoveResult.Moved).token
             val t = (coordinator.move(CollectionRecordKind.TASK, taskId, "a", "b") as CollectionMoveResult.Moved).token
-            assertEquals(note.copy(folderId = "b"), db.noteDao().observeAll().first().single())
-            assertEquals(task.copy(listId = "b"), db.taskDao().observeAll().first().single())
+            assertEquals(note.copy(folderId = "b", writeRevision = 1), db.noteDao().observeAll().first().single())
+            assertEquals(task.copy(listId = "b", writeRevision = 1), db.taskDao().observeAll().first().single())
             assertEquals(children, db.subtaskDao().getForTask(taskId))
 
-            assertEquals(1, db.noteDao().updateEditedContent(noteId, "Edited", "after", false, 456L))
-            assertEquals(1, db.taskDao().setStatus(taskId, StatusLogic.DONE))
-            repository.saveTask(task.copy(title = "Edited", body = "after"), children)
+            assertEquals(1, db.noteDao().updateEditedContent(noteId, "Edited", "after", false, 456L, expectedRevision = 0, expectedWriteRevision = 1))
+            assertEquals(1, db.taskDao().setStatus(taskId, StatusLogic.DONE, expectedRevision = 0, expectedWriteRevision = 1))
+            val current = db.taskDao().observeAll().first().single()
+            repository.saveTask(current.copy(title = "Edited", body = "after"), children)
             assertEquals("b", db.taskDao().observeAll().first().single().listId)
             assertEquals(StatusLogic.DONE, db.taskDao().observeAll().first().single().status)
             assertTrue(coordinator.undo(n))
             assertTrue(coordinator.undo(t))
-            assertEquals(note.copy(title = "Edited", body = "after", starred = false, updatedAt = 456L),
+            assertEquals(note.copy(title = "Edited", body = "after", starred = false, updatedAt = 456L, writeRevision = 3),
                 db.noteDao().observeAll().first().single())
-            assertEquals(task.copy(title = "Edited", body = "after", status = StatusLogic.DONE),
+            assertEquals(task.copy(title = "Edited", body = "after", status = StatusLogic.DONE, writeRevision = 4),
                 db.taskDao().observeAll().first().single())
             assertEquals(children, db.subtaskDao().getForTask(taskId))
             assertFalse(coordinator.undo(t))

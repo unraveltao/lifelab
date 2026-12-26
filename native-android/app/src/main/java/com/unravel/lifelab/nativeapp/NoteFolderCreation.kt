@@ -23,7 +23,7 @@ suspend fun LifeDatabase.createNoteFolder(
         require(id.isNotBlank())
         withTransaction {
             val dao = noteFolderDao()
-            if (parentId != null && !dao.exists(parentId)) {
+            if (!CollectionGuard(lifecycleDao()).eligible(LifecycleKind.FOLDER, parentId)) {
                 NoteFolderCreateResult.InvalidParent
             } else {
                 val folder = NoteFolder(id = id, name = cleanName, parentId = parentId)

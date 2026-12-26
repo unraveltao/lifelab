@@ -1,13 +1,13 @@
 package com.unravel.lifelab.nativeapp
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -30,7 +30,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +40,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val TASK_KEY_ALL = "all"
@@ -52,7 +49,8 @@ private const val TASK_KEY_INBOX = "inbox"
 private const val TASK_KEY_LIST_PREFIX = "list:"
 
 @Composable
-fun TasksCollectionScreen(
+internal fun TasksCollectionScreen(
+    actions: LifecycleActions,
     dao: TaskDao,
     subtaskDao: SubtaskDao,
     listDao: TaskListDao,
@@ -60,17 +58,20 @@ fun TasksCollectionScreen(
     onSelectedKeyChange: (String) -> Unit,
     onOpen: (Task) -> Unit,
 ) {
-    val tasksFlow = remember(dao) { dao.observeAll() }
-    val listsFlow: Flow<List<TaskList>?> = remember(listDao) {
-        listDao.observeAll().map<List<TaskList>, List<TaskList>?> { it }
-    }
-    val subtasksFlow = remember(subtaskDao) { subtaskDao.observeAll() }
-    val tasks by tasksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val listsState by listsFlow.collectAsStateWithLifecycle(initialValue = null)
-    val subtasks by subtasksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val records = lifecycleRows(dao, dao::observeByLifecycle)
+    val tasks = records.orEmpty()
+    val listsState = collectionRows(listDao, listDao::observeByLifecycle)
     val listsLoaded = listsState != null
-    val lists = listsState.orEmpty()
-    val today = remember { LocalDate.now().toString() }
+    val lists = remember(listsState) { listsState.orEmpty().filter { it.lifecycle == LifecycleState.ACTIVE } }
+    val destinations = remember(listsState) {
+        val trash = listsState.orEmpty().filter { it.lifecycle == LifecycleState.TRASH }
+        LifecycleDestinations(
+            trash = trashCollections(trash.map { TrashCollection(it.lifecycleRef(), it.name) }),
+            lists = CollectionLogic.eligibleLists(lists),
+        )
+    }
+    val subtasks by remember(subtaskDao) { subtaskDao.observeAll() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val today = LocalDate.now().toString()
     val scope = rememberCoroutineScope()
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -85,15 +86,13 @@ fun TasksCollectionScreen(
     var renameName by remember { mutableStateOf("") }
     var renameError by remember { mutableStateOf<String?>(null) }
 
-    var deleteTarget by remember { mutableStateOf<TaskList?>(null) }
-
-    val visibleLists = lists.filter { it.name.isNotBlank() }
     val selectedList = if (selectedKey.startsWith(TASK_KEY_LIST_PREFIX)) {
         lists.firstOrNull { it.id == selectedKey.removePrefix(TASK_KEY_LIST_PREFIX) }
     } else {
         null
     }
     val effectiveKey = when {
+        selectedKey == CollectionDrawerModel.ARCHIVE_KEY || selectedKey == CollectionDrawerModel.TRASH_KEY -> selectedKey
         selectedKey == TASK_KEY_ALL ||
             selectedKey == TASK_KEY_STARRED ||
             selectedKey == TASK_KEY_TODAY ||
@@ -103,46 +102,28 @@ fun TasksCollectionScreen(
         !listsLoaded && selectedKey.startsWith(TASK_KEY_LIST_PREFIX) -> selectedKey
         else -> TASK_KEY_ALL
     }
-    val isLoadingCollection = !listsLoaded && effectiveKey.startsWith(TASK_KEY_LIST_PREFIX)
+    val isLoadingCollection = records == null || !listsLoaded
+    val showingTrash = effectiveKey == CollectionDrawerModel.TRASH_KEY
+    val trashedCollections = if (showingTrash && !isLoadingCollection) destinations.trash.values.toList() else emptyList()
 
     LaunchedEffect(effectiveKey, selectedKey) {
-        if (effectiveKey != selectedKey) onSelectedKeyChange(effectiveKey)
+        if (effectiveKey != selectedKey) {
+            actions.clearSelection()
+            onSelectedKeyChange(effectiveKey)
+        }
     }
 
-    val filteredTasks = when {
-        isLoadingCollection -> emptyList()
-        effectiveKey == TASK_KEY_ALL -> CollectionLogic.filterTasks(
-            tasks,
-            CollectionLogic.TaskFilter.ALL,
-            today,
-        )
-
-        effectiveKey == TASK_KEY_STARRED -> CollectionLogic.filterTasks(
-            tasks,
-            CollectionLogic.TaskFilter.STARRED,
-            today,
-        )
-
-        effectiveKey == TASK_KEY_TODAY -> CollectionLogic.filterTasks(
-            tasks,
-            CollectionLogic.TaskFilter.TODAY,
-            today,
-        )
-
-        effectiveKey == TASK_KEY_INBOX -> CollectionLogic.filterTasks(
-            tasks,
-            CollectionLogic.TaskFilter.INBOX,
-            today,
-        )
-
-        else -> selectedList?.let {
-            CollectionLogic.filterTasks(
-                tasks,
-                CollectionLogic.TaskFilter.CUSTOM,
-                today,
-                it.id,
-            )
-        } ?: emptyList()
+    val filter = when (effectiveKey) {
+        TASK_KEY_ALL -> CollectionLogic.TaskFilter.ALL
+        TASK_KEY_STARRED -> CollectionLogic.TaskFilter.STARRED
+        TASK_KEY_TODAY -> CollectionLogic.TaskFilter.TODAY
+        TASK_KEY_INBOX -> CollectionLogic.TaskFilter.INBOX
+        CollectionDrawerModel.ARCHIVE_KEY -> CollectionLogic.TaskFilter.ARCHIVE
+        CollectionDrawerModel.TRASH_KEY -> CollectionLogic.TaskFilter.TRASH
+        else -> CollectionLogic.TaskFilter.CUSTOM
+    }
+    val filteredTasks = remember(tasks, effectiveKey, isLoadingCollection, today) {
+        if (isLoadingCollection) emptyList() else CollectionLogic.filterTasks(tasks, filter, today, selectedList?.id)
     }
 
     val taskSections = CollectionLogic.partitionTasksByCompletion(filteredTasks)
@@ -153,50 +134,8 @@ fun TasksCollectionScreen(
         }
     }
 
-    val entries = buildList {
-        add(
-            CollectionDrawerEntry(
-                key = TASK_KEY_ALL,
-                label = "All tasks",
-                count = CollectionLogic.filterTasks(tasks, CollectionLogic.TaskFilter.ALL, today).size,
-            )
-        )
-        add(
-            CollectionDrawerEntry(
-                key = TASK_KEY_STARRED,
-                label = "Starred",
-                count = CollectionLogic.filterTasks(tasks, CollectionLogic.TaskFilter.STARRED, today).size,
-            )
-        )
-        add(
-            CollectionDrawerEntry(
-                key = TASK_KEY_TODAY,
-                label = "Today",
-                count = CollectionLogic.filterTasks(tasks, CollectionLogic.TaskFilter.TODAY, today).size,
-            )
-        )
-        add(
-            CollectionDrawerEntry(
-                key = TASK_KEY_INBOX,
-                label = "Inbox",
-                count = CollectionLogic.filterTasks(tasks, CollectionLogic.TaskFilter.INBOX, today).size,
-            )
-        )
-        visibleLists.forEach { list ->
-            add(
-                CollectionDrawerEntry(
-                    key = TASK_KEY_LIST_PREFIX + list.id,
-                    label = list.name.trim(),
-                    count = CollectionLogic.filterTasks(
-                        tasks,
-                        CollectionLogic.TaskFilter.CUSTOM,
-                        today,
-                        list.id,
-                    ).size,
-                    custom = true,
-                )
-            )
-        }
+    val model = remember(tasks, listsState, effectiveKey, today) {
+        CollectionDrawerModel.tasks(tasks, listsState.orEmpty(), today, effectiveKey)
     }
 
     fun listFor(key: String): TaskList? {
@@ -224,15 +163,20 @@ fun TasksCollectionScreen(
 
     CollectionDrawer(
         title = "Tasks",
-        entries = entries,
+        model = model,
         selectedKey = effectiveKey,
-        onSelect = { key -> onSelectedKeyChange(key) },
+        onSelect = { key ->
+            actions.clearSelection()
+            onSelectedKeyChange(key)
+        },
         onCreate = {
+            actions.clearSelection()
             createName = ""
             createError = null
             showCreateDialog = true
         },
         onRename = { key ->
+            actions.clearSelection()
             val list = listFor(key)
             if (list != null) {
                 renameName = list.name
@@ -240,11 +184,11 @@ fun TasksCollectionScreen(
                 renameTarget = list
             }
         },
-        onDelete = { key ->
-            val list = listFor(key)
-            if (list != null) {
-                errorMessage = null
-                deleteTarget = list
+        onTrash = { key ->
+            actions.clearSelection()
+            listFor(key)?.let { target ->
+                val label = model.customEntries.find { it.key == key }?.label ?: target.name
+                actions.preview(target.lifecycleRef(), label)
             }
         },
     ) {
@@ -278,7 +222,11 @@ fun TasksCollectionScreen(
                 }
             }
 
-            if (filteredTasks.isEmpty()) {
+            val visible = remember(filteredTasks, isLoadingCollection, actions.selection != null) {
+                if (isLoadingCollection || actions.selection == null) null else filteredTasks.map { it.lifecycleRef() }
+            }
+            SelectionControls(actions, effectiveKey, visible, destinations)
+            if (filteredTasks.isEmpty() && trashedCollections.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -288,6 +236,8 @@ fun TasksCollectionScreen(
                     Text(
                         text = when {
                             isLoadingCollection -> "Loading…"
+                            showingTrash -> "Trash is empty."
+                            effectiveKey == CollectionDrawerModel.ARCHIVE_KEY -> "Archive is empty."
                             effectiveKey == TASK_KEY_ALL -> "No tasks yet."
                             effectiveKey == TASK_KEY_STARRED -> "No starred tasks yet."
                             effectiveKey == TASK_KEY_TODAY -> "Nothing planned or due today."
@@ -301,26 +251,47 @@ fun TasksCollectionScreen(
             } else {
                 val taskRowContent: @Composable (Task) -> Unit = { task ->
                     val counts = subtaskCounts[task.id]
-                    TaskRow(
-                        task = task,
-                        completed = task.status == StatusLogic.DONE,
-                        subtaskDone = counts?.first ?: 0,
-                        subtaskTotal = counts?.second ?: 0,
+                    LifecycleRecordRow(
+                        ref = task.lifecycleRef(),
+                        title = task.title.ifBlank { "(untitled)" },
+                        filter = effectiveKey,
+                        actions = actions,
+                        destinations = destinations,
                         enabled = task.id !in updatingTaskIds,
                         onOpen = { onOpen(task) },
-                        onStatusSelect = { newStatus ->
-                            updateTask(task) { dao.setStatus(task.id, newStatus) }
+                        preview = {
+                            Text(StatusLogic.label(task.status))
+                            if (task.summary.isNotBlank()) Text(task.summary)
+                            if (task.body.isNotBlank()) Text(task.body)
+                            subtasks.filter { it.taskId == task.id }.forEach { child ->
+                                Text((if (child.done) "Done · " else "Open · ") + child.title)
+                            }
                         },
-                        onToggleStar = {
-                            updateTask(task) { dao.toggleStar(task.id) }
-                        },
-                    )
+                    ) { editable ->
+                        TaskRow(
+                            task = task,
+                            completed = task.status == StatusLogic.DONE,
+                            subtaskDone = counts?.first ?: 0,
+                            subtaskTotal = counts?.second ?: 0,
+                            editable = editable,
+                            enabled = !actions.busy && task.id !in updatingTaskIds,
+                            onStatusSelect = { status ->
+                                updateTask(task) { dao.setStatus(task.id, status, task.lifecycleRevision, task.writeRevision) }
+                            },
+                            onToggleStar = {
+                                updateTask(task) { dao.toggleStar(task.id, task.lifecycleRevision, task.writeRevision) }
+                            },
+                        )
+                    }
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    items(trashedCollections, key = { "collection:${it.ref.key.itemId}" }) {
+                        TrashCollectionRow(it, actions, destinations)
+                    }
                     if (taskSections.open.isNotEmpty()) {
                         items(taskSections.open, key = { it.id }) { task ->
                             taskRowContent(task)
@@ -464,7 +435,7 @@ fun TasksCollectionScreen(
                                     if (current == null) {
                                         renameTarget = null
                                     } else {
-                                        listDao.update(current.copy(name = name))
+                                        listDao.update(target.copy(name = name))
                                         renameTarget = null
                                         renameName = ""
                                     }
@@ -490,136 +461,74 @@ fun TasksCollectionScreen(
             },
         )
     }
-
-    deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete list") },
-            text = {
-                Text(
-                    "Delete \"${target.name}\"? Tasks in this list are kept and move to Inbox. No tasks or subtasks will be deleted."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!isBusy) {
-                            val current = lists.firstOrNull { it.id == target.id }
-                            if (current == null) {
-                                deleteTarget = null
-                            } else {
-                                isBusy = true
-                                errorMessage = null
-                                scope.launch {
-                                    try {
-                                        listDao.delete(current)
-                                        deleteTarget = null
-                                        if (effectiveKey == TASK_KEY_LIST_PREFIX + current.id) {
-                                            onSelectedKeyChange(TASK_KEY_ALL)
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        deleteTarget = null
-                                        errorMessage = e.message ?: "Could not delete list"
-                                    } finally {
-                                        isBusy = false
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                ) {
-                    Text("Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
 }
 
 @Composable
-private fun TaskRow(
+private fun RowScope.TaskRow(
     task: Task,
     completed: Boolean,
     subtaskDone: Int,
     subtaskTotal: Int,
     enabled: Boolean,
-    onOpen: () -> Unit,
+    editable: Boolean,
     onStatusSelect: (String) -> Unit,
     onToggleStar: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onOpen)
-            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        StatusSelector(
-            status = task.status,
-            onSelect = { status ->
-                if (enabled) onStatusSelect(status)
+    if (editable) StatusSelector(
+        status = task.status,
+        onSelect = { status ->
+            if (enabled) onStatusSelect(status)
+        },
+    )
+    Column(modifier = Modifier.weight(1f)) {
+        Text(
+            text = task.title.ifBlank { "(untitled)" },
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            textDecoration = if (completed) TextDecoration.LineThrough else null,
+            color = if (completed) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurface
             },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Column(modifier = Modifier.weight(1f)) {
+        if (task.summary.isNotBlank()) {
             Text(
-                text = task.title.ifBlank { "(untitled)" },
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                textDecoration = if (completed) TextDecoration.LineThrough else null,
-                color = if (completed) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                text = task.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (task.summary.isNotBlank()) {
-                Text(
-                    text = task.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-        if (subtaskTotal > 0) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics {
-                    contentDescription = "Subtasks: $subtaskDone of $subtaskTotal done"
-                },
-            ) {
-                Text(
-                    text = "$subtaskDone/$subtaskTotal",
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
-        TextButton(
-            onClick = onToggleStar,
-            enabled = enabled,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.size(48.dp).semantics {
-                contentDescription = if (task.starred) "Unstar task" else "Star task"
+    }
+    if (subtaskTotal > 0) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics {
+                contentDescription = "Subtasks: $subtaskDone of $subtaskTotal done"
             },
         ) {
-            FavoriteGlyph(starred = task.starred)
+            Text(
+                text = "$subtaskDone/$subtaskTotal",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
         }
+    }
+    if (editable) TextButton(
+        onClick = onToggleStar,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.size(48.dp).semantics {
+            contentDescription = if (task.starred) "Unstar task" else "Star task"
+        },
+    ) {
+        FavoriteGlyph(starred = task.starred)
     }
 }

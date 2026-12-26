@@ -51,6 +51,15 @@ import java.util.Locale
 
 private enum class NoteFocusTarget { Title, Body }
 
+/** The caller can retain a draft in memory without putting a large note in the saved-state Bundle. */
+class NoteDetailDraft(initial: Note) {
+    internal val title = mutableStateOf(TextFieldValue(initial.title))
+    internal val body = mutableStateOf(TextFieldValue(initial.body))
+    internal val starred = mutableStateOf(initial.starred)
+    internal val folder = mutableStateOf(initial.folderId)
+    internal val history = NoteEditHistory(NoteEditResult(initial.body, 0, 0))
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun NoteDetailScreen(
@@ -60,14 +69,17 @@ fun NoteDetailScreen(
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (Note) -> Unit,
-    onDelete: (() -> Unit)?,
+    onLifecycle: ((LifecycleAction) -> Unit)?,
     onRequestMove: (() -> Unit)? = null,
+    relatedRecords: (@Composable (canOpen: Boolean) -> Unit)? = null,
+    retainedDraft: NoteDetailDraft? = null,
 ) {
     val isNew = initial.id == 0L
-    var title by remember { mutableStateOf(TextFieldValue(initial.title)) }
-    var body by remember { mutableStateOf(TextFieldValue(initial.body)) }
-    var starred by remember { mutableStateOf(initial.starred) }
-    var selectedFolderId by remember { mutableStateOf(initial.folderId) }
+    val draft = retainedDraft ?: remember { NoteDetailDraft(initial) }
+    var title by draft.title
+    var body by draft.body
+    var starred by draft.starred
+    var selectedFolderId by draft.folder
     var folderMenuExpanded by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(isNew) }
     val titleFocusRequester = remember { FocusRequester() }
@@ -78,9 +90,9 @@ fun NoteDetailScreen(
     }
     var pendingFocusShowsKeyboard by remember { mutableStateOf(false) }
     var showDirtyDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var pendingAction by remember { mutableStateOf<LifecycleAction?>(null) }
     var showMoveDirtyDialog by remember { mutableStateOf(false) }
-    val history = remember { NoteEditHistory(NoteEditResult(initial.body, 0, 0)) }
+    val history = draft.history
     var canUndo by remember { mutableStateOf(history.canUndo) }
     var canRedo by remember { mutableStateOf(history.canRedo) }
     val refreshHistoryFlags = {
@@ -91,17 +103,18 @@ fun NoteDetailScreen(
     val dirty = title.text != initial.title || body.text != initial.body || starred != initial.starred ||
         selectedFolderId != initial.folderId
     val editable = isNew || editing
-    val selectedFolder = folders?.firstOrNull { it.id == selectedFolderId }
+    val folderTree = remember(folders) { folders?.let { NoteFolderTree.build(it) } }
+    val selectedFolder = folderTree?.rowFor(selectedFolderId)
     val folderError = when {
         !isNew -> null
         selectedFolderId == null -> null
         folders == null -> "Folders are still loading"
-        selectedFolder == null -> "Selected folder is unavailable. Choose another folder or Unclassified."
+        selectedFolder == null -> "Selected folder is unavailable. Choose another folder or Inbox."
         else -> null
     }
     val folderLabel = when {
-        selectedFolderId == null -> "Unclassified"
-        selectedFolder != null -> selectedFolder.name
+        selectedFolderId == null -> "Inbox"
+        selectedFolder != null -> NoteFolderMoveUi.displayPath(selectedFolder)
         folders == null -> "Loading…"
         else -> "Unavailable"
     }
@@ -165,7 +178,7 @@ fun NoteDetailScreen(
                 onClick = { starred = !starred },
                 enabled = !isSaving,
             ) { FavoriteGlyph(starred = starred) }
-            if (!isNew && (!editing || onDelete != null)) {
+            if (!isNew && (!editing || onLifecycle != null)) {
                 val menuExpanded = remember { mutableStateOf(false) }
                 Box {
                     IconButton(onClick = { menuExpanded.value = true }, enabled = !isSaving) {
@@ -187,15 +200,11 @@ fun NoteDetailScreen(
                                 },
                             )
                         }
-                        if (onDelete != null) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                enabled = !isSaving,
-                                onClick = {
-                                    menuExpanded.value = false
-                                    showDeleteDialog = true
-                                },
-                            )
+                        if (onLifecycle != null) {
+                            EditorLifecycleMenu { action ->
+                                menuExpanded.value = false
+                                pendingAction = action
+                            }
                         }
                     }
                 }
@@ -269,16 +278,16 @@ fun NoteDetailScreen(
                         onDismissRequest = { folderMenuExpanded = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Unclassified") },
+                            text = { Text("Inbox") },
                             enabled = !isSaving,
                             onClick = {
                                 folderMenuExpanded = false
                                 selectedFolderId = null
                             }
                         )
-                        folders?.forEach { folder ->
+                        folderTree?.allRows?.forEach { folder ->
                             DropdownMenuItem(
-                                text = { Text(folder.name) },
+                                text = { Text(NoteFolderMoveUi.displayPath(folder)) },
                                 enabled = !isSaving,
                                 onClick = {
                                     folderMenuExpanded = false
@@ -357,6 +366,7 @@ fun NoteDetailScreen(
                     )
                 }
             }
+            relatedRecords?.invoke(!dirty && !isSaving)
             errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         if (editable) {
@@ -465,17 +475,14 @@ fun NoteDetailScreen(
             },
         )
     }
-    if (showDeleteDialog && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete note?") },
-            text = { Text("This cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = { showDeleteDialog = false; onDelete() }, enabled = !isSaving) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
-            },
-        )
+    pendingAction?.let { action ->
+        if (onLifecycle != null) {
+            EditorLifecycleDialog(
+                action, dirty, isSaving,
+                onCancel = { pendingAction = null },
+                onSave = save,
+                onLifecycle = onLifecycle,
+            )
+        }
     }
 }

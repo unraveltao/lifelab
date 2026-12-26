@@ -27,6 +27,8 @@ fun LifeBottomBar(
     onQuickNote: () -> Unit,
     onQuickTask: () -> Unit,
     onImportFile: () -> Unit,
+    onAddTransaction: (() -> Unit)? = null,
+    personalActions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     var expanded by remember { mutableStateOf(false) }
     val tabs = listOf("Overview" to Icons.Outlined.Home, "Notes" to Icons.Outlined.Create, "Tasks" to Icons.Outlined.CheckCircle, "Menu" to Icons.Outlined.Menu)
@@ -74,6 +76,14 @@ fun LifeBottomBar(
                     }
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(16.dp), modifier = Modifier.width(211.dp)) {
+                    personalActions.forEach { (label, action) ->
+                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(Icons.Outlined.Add, null) },
+                            onClick = { expanded = false; action() })
+                    }
+                    if (onAddTransaction != null) {
+                        DropdownMenuItem(text = { Text("Add transaction") }, leadingIcon = { ShortcutIcon(FinancePage.Accounts) },
+                            onClick = { expanded = false; onAddTransaction() })
+                    }
                     DropdownMenuItem(text = { Text("Quick Note") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
                         onClick = { expanded = false; onQuickNote() })
                     DropdownMenuItem(text = { Text("Quick Task") }, leadingIcon = { Icon(Icons.Outlined.CheckCircle, null) },

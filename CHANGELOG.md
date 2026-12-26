@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0-native-preview.6 · Local Health and Mental preview
+
+- Open Health and Mental from the existing menu. Reuse original notes and tasks for free-form capture. Keep self-reported observations separate from creation dates.
+- Review local files and structured drafts. Recheck dependent selections, duplicates and current access before saving in one transaction. Keep import receipts and conditionally reverse unchanged batches.
+- Navigate related records in either direction. Cancel a selection with no changes. Retire only the requested relationship on unlink. Keep file approval limited to its owner and session.
+- Preserve original metric readings across display, order and scale changes. Room 10 adds two presentation fields. Archived readings stay out of active results.
+- Retain the Preview.5 connection durability and offline safeguards. Preview.4 remains on hold.
+
+## 0.4.0-native-preview.5 · Local durability update
+
+- Configure every supported SQLite connection for synchronous EXTRA on open. Use one rollback-journal connection on older platforms without per-connection configuration.
+- Keep the trusted Trash reminder interval across app restarts. Require explicit opt-in. Preserve all records and delay estimates if clock readings disagree.
+- Add the Room 9 foundation for separately reviewed Health and Mental records, versioned observations, safe links and reversible imports. The new screens follow separately.
+- Keep Preview.4 isolated after a synthetic hard power-off test lost the last acknowledged archive action. Use the verified successor only and retain independent backups.
+
+## 0.4.0-native-preview.4 · Local Finance P0 candidate
+
+- Added guarded Inbox, Archive, Trash, batch operations and ownership-aware restore. Retention remains opt-in and advisory. Checklist removals preserve stored content.
+- Added exact currency postings, opening balances, categories, same-currency transfers, transaction history, review receipts and conditional Undo.
+- Added typed record associations, versioned metrics, local CSV, XLSX and JSON review, plus transaction JSON export.
+- Added incremental Room migrations through version 8 and extended legacy restore protection. Preserved package identity, debug signer, offline operation and the previous releases.
+
 ## v0.4.0-native-preview.3 — Trace V4.3 (public debug prerelease)
 
 This bounded public debug prerelease is not a stable or production release; the license is unchanged. Release links and assets are verified before publishing. Actual device, instrumentation, and in-place upgrade acceptance remain pending, and the release report records final verified evidence.

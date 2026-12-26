@@ -62,6 +62,7 @@ fun CollectionMoveSheet(
     errorMessage: String?,
     onCancel: () -> Unit,
     onMove: (String?) -> Unit,
+    mixedParents: Boolean = false,
 ) {
     val latestIsMoving by rememberUpdatedState(isMoving)
     val latestOnCancel by rememberUpdatedState(onCancel)
@@ -71,14 +72,15 @@ fun CollectionMoveSheet(
         confirmValueChange = { !latestIsMoving },
     )
 
-    var selectedId by rememberSaveable(currentId) { mutableStateOf(currentId) }
+    var picked by rememberSaveable(currentId, mixedParents) { mutableStateOf(!mixedParents) }
+    var selectedId by rememberSaveable(currentId, mixedParents) { mutableStateOf(currentId) }
 
     val safeCurrentLabel = currentLabel.trim().ifEmpty { "this collection" }
     val safeError = errorMessage?.trim()?.ifEmpty { SAFE_ERROR_FALLBACK }
 
     val selectedDestination = destinations?.firstOrNull { it.id == selectedId }
     val selectionAvailable = selectedDestination != null
-    val selectionIsDifferent = selectedId != currentId
+    val selectionIsDifferent = picked && (mixedParents || selectedId != currentId)
     val canConfirm = destinations != null && !isMoving && selectionAvailable && selectionIsDifferent
     val showMissingNote = destinations != null && !selectionAvailable && selectionIsDifferent
     val rowsEnabled = !isMoving
@@ -239,9 +241,9 @@ fun CollectionMoveSheet(
                     ) {
                         itemsIndexed(
                             items = destinations,
-                            key = { index, _ -> index },
+                            key = { _, row -> row.id?.let { "list:$it" } ?: "inbox" },
                         ) { _, destination ->
-                            val isSelected = destination.id == selectedId
+                            val isSelected = picked && destination.id == selectedId
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -252,7 +254,10 @@ fun CollectionMoveSheet(
                                         enabled = rowsEnabled,
                                         role = Role.RadioButton,
                                         onClick = {
-                                            if (!isMoving) selectedId = destination.id
+                                            if (!isMoving) {
+                                                picked = true
+                                                selectedId = destination.id
+                                            }
                                         },
                                     )
                                     .background(

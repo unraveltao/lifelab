@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 enum class LifeThemeOption(val key: String, val label: String) {
     LIGHT("light", "Light"),
@@ -28,17 +29,50 @@ enum class LifeThemeOption(val key: String, val label: String) {
 object LifeThemeStore {
     private const val PREFS_NAME = "lifelab_settings"
     private const val THEME_KEY = "theme"
+    private const val DISPLAY_MODE_KEY = "display_mode"
+    private const val ACCENT_PALETTE_KEY = "accent_palette"
+
+    fun loadResolved(context: Context): ResolvedSettings {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return TraceSettingsPolicy.resolve(
+            RawSettings(
+                legacyTheme = prefs.getString(THEME_KEY, null),
+                displayModeKey = prefs.getString(DISPLAY_MODE_KEY, null),
+                accentPaletteKey = prefs.getString(ACCENT_PALETTE_KEY, null)
+            )
+        )
+    }
+
+    fun loadSettings(context: Context): TraceSettings = loadResolved(context).settings
+
+    fun save(context: Context, settings: TraceSettings) {
+        val raw = settings.toRawForExplicitSave()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(DISPLAY_MODE_KEY, raw.displayModeKey)
+            .putString(ACCENT_PALETTE_KEY, raw.accentPaletteKey)
+            .apply()
+    }
 
     fun load(context: Context): LifeThemeOption {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return LifeThemeOption.fromKey(prefs.getString(THEME_KEY, null))
+        val settings = loadSettings(context)
+        return when (settings.displayMode) {
+            DisplayMode.Dark -> LifeThemeOption.DARK
+            DisplayMode.System -> LifeThemeOption.SYSTEM
+            DisplayMode.Light -> when (settings.accentPalette) {
+                AccentPalette.Graphite -> LifeThemeOption.LIGHT
+                AccentPalette.Teal -> LifeThemeOption.TEAL
+                AccentPalette.Blue -> LifeThemeOption.BLUE
+                AccentPalette.Pink -> LifeThemeOption.PINK
+                AccentPalette.WarmYellow -> LifeThemeOption.YELLOW
+                AccentPalette.Sage -> LifeThemeOption.LIGHT
+            }
+        }
     }
 
     fun save(context: Context, option: LifeThemeOption) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(THEME_KEY, option.key)
-            .apply()
+        val settings = TraceSettingsPolicy.resolve(RawSettings(legacyTheme = option.key)).settings
+        save(context, settings)
     }
 }
 
@@ -197,26 +231,48 @@ object LifeSemanticColors {
     fun violet(dark: Boolean): Color = if (dark) Color(0xFFC6B4F5) else Color(0xFF68528D)
 }
 
+private fun swatchColor(hex: String): Color = Color(("FF$hex").toLong(16).toInt())
+
+private fun contrastRatio(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    val lighter = if (la > lb) la else lb
+    val darker = if (la > lb) lb else la
+    return (lighter + 0.05f) / (darker + 0.05f)
+}
+
+private fun bestOnColor(background: Color, swatches: List<Color>): Color =
+    (swatches + listOf(Color.Black, Color.White)).maxByOrNull { contrastRatio(background, it) } ?: Color.Black
+
+private fun traceColorScheme(palette: AccentPalette, dark: Boolean): ColorScheme {
+    val swatches = palette.tokens.map { swatchColor(it) }
+    val base = if (dark) Rev4Dark else Rev4Light
+    val primary = if (dark) swatches[1] else swatches[4]
+    val primaryContainer = if (dark) swatches[4] else swatches[1]
+    return base.copy(
+        primary = primary,
+        onPrimary = bestOnColor(primary, swatches),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = bestOnColor(primaryContainer, swatches)
+    )
+}
+
 @Composable
 fun LifeLabTheme(option: LifeThemeOption, content: @Composable () -> Unit) {
-    val dark = when (option) {
-        LifeThemeOption.SYSTEM -> isSystemInDarkTheme()
-        LifeThemeOption.DARK -> true
-        LifeThemeOption.LIGHT,
-        LifeThemeOption.TEAL,
-        LifeThemeOption.BLUE,
-        LifeThemeOption.PINK,
-        LifeThemeOption.YELLOW -> false
+    LifeLabTheme(
+        settings = TraceSettingsPolicy.resolve(RawSettings(legacyTheme = option.key)).settings,
+        content = content
+    )
+}
+
+@Composable
+fun LifeLabTheme(settings: TraceSettings, content: @Composable () -> Unit) {
+    val dark = when (settings.displayMode) {
+        DisplayMode.System -> isSystemInDarkTheme()
+        DisplayMode.Dark -> true
+        DisplayMode.Light -> false
     }
-    val colorScheme = when (option) {
-        LifeThemeOption.LIGHT -> Rev4Light
-        LifeThemeOption.DARK -> Rev4Dark
-        LifeThemeOption.TEAL -> TealScheme
-        LifeThemeOption.BLUE -> BlueScheme
-        LifeThemeOption.PINK -> PinkScheme
-        LifeThemeOption.YELLOW -> YellowScheme
-        LifeThemeOption.SYSTEM -> if (dark) Rev4Dark else Rev4Light
-    }
+    val colorScheme = traceColorScheme(settings.accentPalette, dark)
     MaterialTheme(colorScheme = colorScheme) {
         androidx.compose.material3.Surface(
             modifier = androidx.compose.ui.Modifier.fillMaxSize(),

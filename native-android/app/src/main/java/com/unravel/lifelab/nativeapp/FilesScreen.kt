@@ -29,6 +29,8 @@ fun FilesScreen(
     importOnOpen: Boolean,
     onImportHandled: () -> Unit,
     onBack: () -> Unit,
+    focusId: String? = null,
+    relatedRecords: (@Composable (StoredFile, Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -39,8 +41,10 @@ fun FilesScreen(
     var pickerActive by rememberSaveable { mutableStateOf(false) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     var pickerLaunched by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(repository) {
-        try { repository.observeAll().collect { files = it } }
+    LaunchedEffect(repository, focusId) {
+        try { repository.observeAll().collect { rows ->
+            files = if (focusId == null) rows else rows.filter { it.id == focusId }
+        } }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { errorMessage = "Unable to load files." }
     }
@@ -117,8 +121,8 @@ fun FilesScreen(
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onBack, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !busy && !pickerActive) { Text("Back") }
-                Text("Files", Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-                TextButton({ startPicker() }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !busy && !pickerActive) { Text("Import File") }
+                Text(if (focusId == null) "Files" else "Linked file", Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
+                if (focusId == null) TextButton({ startPicker() }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !busy && !pickerActive) { Text("Import File") }
             }
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -132,7 +136,9 @@ fun FilesScreen(
                     val message = errorMessage
                     if (message == null) CircularProgressIndicator() else Text(message, color = MaterialTheme.colorScheme.error)
                 }
-                list.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No files yet.") }
+                list.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (focusId == null) "No files yet." else "File unavailable.")
+                }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(list, key = { it.id }) { file ->
                         Row(
@@ -142,6 +148,7 @@ fun FilesScreen(
                             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                                 Text(file.displayName, style = MaterialTheme.typography.bodyLarge)
                                 Text("${file.byteCount} bytes", style = MaterialTheme.typography.bodySmall)
+                                relatedRecords?.invoke(file, !busy && !pickerActive)
                             }
                             TextButton(
                                 onClick = {

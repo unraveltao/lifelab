@@ -228,6 +228,44 @@ class LegacyImportRepositoryTest {
     }
 
     @Test
+    fun childFirstImportAndRepeatAfterTrashPreserveLinksAndArchive() = runBlocking {
+        val root = JsonParser.parseString(String(fixtureRaw(), Charsets.UTF_8)).asJsonObject
+        val folders = root.getAsJsonArray("folders")
+        val child = folders.remove(folders.size() - 1)
+        val first = folders.set(0, child)
+        folders.add(first)
+        val raw = root.toString().toByteArray(Charsets.UTF_8)
+        val db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, LifeDatabase::class.java
+        ).build()
+        try {
+            val repo = LegacyImportRepository(db)
+            val result = repo.importBackup(raw)
+            val original = db.legacyArchiveDao().getMappings(result.sha256)
+            val task = db.taskDao().observeAll().first().single()
+            val trash = LifecycleRepository(db).change(listOf(task.lifecycleRef()), LifecycleAction.TRASH)
+            assertTrue(repo.importBackup(raw).alreadyImported)
+            assertTrue(db.taskDao().observeByLifecycle("active").first().isEmpty())
+            LifecycleRepository(db).change(trash.changed, LifecycleAction.RESTORE)
+            assertEquals(original, db.legacyArchiveDao().getMappings(result.sha256))
+            assertImportedState(db, result.sha256, raw)
+        } finally { db.close() }
+    }
+
+    @Test
+    fun trashAloneIsNotAnEmptyWorkspace() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, LifeDatabase::class.java
+        ).build()
+        try {
+            db.noteDao().insert(Note(title = "Keep", body = "Synthetic"))
+            db.noteDao().delete(db.noteDao().observeAll().first().single())
+            expectImportFailure(LegacyImportRepository(db), fixtureRaw(), 123L, LegacyImportReason.ALREADY_HAS_DATA)
+            assertEquals("Keep", db.noteDao().observeByLifecycle("trash").first().single().title)
+        } finally { db.close() }
+    }
+
+    @Test
     fun triggerFailureRollsBackImportAndRetrySucceedsAfterTriggerRemoved() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val raw = fixtureRaw()

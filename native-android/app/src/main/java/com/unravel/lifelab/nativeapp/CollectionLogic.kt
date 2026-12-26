@@ -2,19 +2,23 @@ package com.unravel.lifelab.nativeapp
 
 object CollectionLogic {
 
-    enum class NoteFilter {
-        ALL,
-        UNCLASSIFIED,
-        FAVORITES,
-        CUSTOM
+    enum class NoteFilter(val lifecycle: String) {
+        ALL(LifecycleState.ACTIVE),
+        UNCLASSIFIED(LifecycleState.ACTIVE),
+        FAVORITES(LifecycleState.ACTIVE),
+        CUSTOM(LifecycleState.ACTIVE),
+        ARCHIVE(LifecycleState.ARCHIVED),
+        TRASH(LifecycleState.TRASH),
     }
 
-    enum class TaskFilter {
-        ALL,
-        STARRED,
-        TODAY,
-        INBOX,
-        CUSTOM
+    enum class TaskFilter(val lifecycle: String) {
+        ALL(LifecycleState.ACTIVE),
+        STARRED(LifecycleState.ACTIVE),
+        TODAY(LifecycleState.ACTIVE),
+        INBOX(LifecycleState.ACTIVE),
+        CUSTOM(LifecycleState.ACTIVE),
+        ARCHIVE(LifecycleState.ARCHIVED),
+        TRASH(LifecycleState.TRASH),
     }
 
     data class TaskPartition(
@@ -40,13 +44,12 @@ object CollectionLogic {
         filter: NoteFilter,
         folderId: String? = null
     ): List<Note> {
-        return when (filter) {
-            NoteFilter.ALL -> notes
-            NoteFilter.UNCLASSIFIED -> notes.filter { it.folderId == null }
-            NoteFilter.FAVORITES -> notes.filter { it.starred }
-            NoteFilter.CUSTOM -> {
-                if (folderId == null) emptyList()
-                else notes.filter { it.folderId == folderId }
+        return notes.filter { note ->
+            note.lifecycle == filter.lifecycle && when (filter) {
+                NoteFilter.ALL, NoteFilter.ARCHIVE, NoteFilter.TRASH -> true
+                NoteFilter.UNCLASSIFIED -> note.folderId == null
+                NoteFilter.FAVORITES -> note.starred
+                NoteFilter.CUSTOM -> folderId != null && note.folderId == folderId
             }
         }
     }
@@ -57,17 +60,30 @@ object CollectionLogic {
         today: String,
         listId: String? = null
     ): List<Task> {
-        return when (filter) {
-            TaskFilter.ALL -> tasks
-            TaskFilter.STARRED -> tasks.filter { it.starred }
-            TaskFilter.TODAY -> tasks.filter {
-                it.plannedDate == today || it.deadlineDate == today
-            }
-            TaskFilter.INBOX -> tasks.filter { it.listId == null }
-            TaskFilter.CUSTOM -> {
-                if (listId == null) emptyList()
-                else tasks.filter { it.listId == listId }
+        return tasks.filter { task ->
+            task.lifecycle == filter.lifecycle && when (filter) {
+                TaskFilter.ALL, TaskFilter.ARCHIVE, TaskFilter.TRASH -> true
+                TaskFilter.STARRED -> task.starred
+                TaskFilter.TODAY -> task.plannedDate == today || task.deadlineDate == today
+                TaskFilter.INBOX -> task.listId == null
+                TaskFilter.CUSTOM -> listId != null && task.listId == listId
             }
         }
     }
+
+    // The drawer can project orphans for reading. Pickers require a real active path to root.
+    fun eligibleFolders(folders: List<NoteFolder>): List<NoteFolder> {
+        val active = folders.filter { it.id.isNotBlank() && it.lifecycleRef().position.isActive() }
+        val children = active.groupBy { it.parentId }
+        val pending = ArrayDeque(children[null].orEmpty())
+        val eligible = hashSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val id = pending.removeFirst().id
+            if (eligible.add(id)) pending.addAll(children[id].orEmpty())
+        }
+        return active.filter { it.id in eligible }
+    }
+
+    fun eligibleLists(lists: List<TaskList>): List<TaskList> =
+        lists.filter { it.id.isNotBlank() && it.lifecycleRef().position.isActive() }
 }

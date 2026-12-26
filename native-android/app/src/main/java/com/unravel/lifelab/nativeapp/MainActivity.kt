@@ -3,9 +3,7 @@ package com.unravel.lifelab.nativeapp
 import android.os.Bundle
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Snackbar
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.IconButton
@@ -17,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Spacer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,7 +39,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -57,12 +56,16 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -74,14 +77,14 @@ class MainActivity : ComponentActivity() {
         val db = LifeDatabase.get(applicationContext)
         setContent {
             val context = LocalContext.current
-            var themeOption by remember { mutableStateOf(LifeThemeStore.load(context)) }
-            LifeLabTheme(option = themeOption) {
+            var settings by remember { mutableStateOf(LifeThemeStore.loadSettings(context)) }
+            LifeLabTheme(settings = settings) {
                 LifeLabApp(
                     db = db,
-                    themeOption = themeOption,
-                    onThemeChange = { option ->
-                        themeOption = option
-                        LifeThemeStore.save(context, option)
+                    settings = settings,
+                    onSettingsChange = { updated ->
+                        settings = updated
+                        LifeThemeStore.save(context, updated)
                     }
                 )
             }
@@ -89,7 +92,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class CollectionMoveRequest(val kind: CollectionRecordKind, val recordId: Long, val expected: String?)
+private data class CollectionMoveRequest(
+    val kind: CollectionRecordKind,
+    val recordId: Long,
+    val expected: String?,
+    val revision: Int,
+    val writeRevision: Long,
+)
 
 private enum class Tab(val title: String) {
     TODAY("Overview"),
@@ -101,24 +110,39 @@ private enum class Tab(val title: String) {
 @Composable
 private fun LifeLabApp(
     db: LifeDatabase,
-    themeOption: LifeThemeOption,
-    onThemeChange: (LifeThemeOption) -> Unit
+    settings: TraceSettings,
+    onSettingsChange: (TraceSettings) -> Unit
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
+    val activity = LocalActivity.current as ComponentActivity
+    val actions = remember(activity, db) {
+        val factory = viewModelFactory { initializer { LifecycleActions(db) } }
+        ViewModelProvider(activity, factory)[LifecycleActions::class.java]
+    }
+    val finance = remember(activity, db) {
+        val factory = viewModelFactory { initializer { FinanceState(db) } }
+        ViewModelProvider(activity, factory)[FinanceState::class.java]
+    }
+    val personal = remember(activity, db) {
+        val factory = viewModelFactory { initializer { PersonalState(db) } }
+        ViewModelProvider(activity, factory)[PersonalState::class.java]
+    }
     val noteDao = remember { db.noteDao() }
     val folderDao = remember { db.noteFolderDao() }
-    val noteFolders by remember(folderDao) { folderDao.observeAll() }
+    val activeFolders by remember(folderDao) { folderDao.observeByLifecycle(LifecycleState.ACTIVE) }
         .collectAsStateWithLifecycle(initialValue = null)
+    val noteFolders = remember(activeFolders) { activeFolders?.let(CollectionLogic::eligibleFolders) }
     var selectedNoteKey by rememberSaveable { mutableStateOf("all") }
     val taskDao = remember { db.taskDao() }
     val subtaskDao = remember { db.subtaskDao() }
     val taskListDao = remember { db.taskListDao() }
-    val taskLists by remember(taskListDao) { taskListDao.observeAll() }
+    val activeLists by remember(taskListDao) { taskListDao.observeByLifecycle(LifecycleState.ACTIVE) }
         .collectAsStateWithLifecycle(initialValue = null)
+    val taskLists = remember(activeLists) { activeLists?.let(CollectionLogic::eligibleLists) }
     var selectedTaskKey by rememberSaveable { mutableStateOf("all") }
     val taskRepository = remember { TaskRepository(db) }
     val moveCoordinator = remember(db) { db.collectionMoveCoordinator() }
-    val moveSnackbar = remember { SnackbarHostState() }
+    val moveSnackbar = actions.snackbar
     var moveRequest by remember { mutableStateOf<CollectionMoveRequest?>(null) }
     var moveBusy by remember { mutableStateOf(false) }
     var moveError by remember { mutableStateOf<String?>(null) }
@@ -143,10 +167,43 @@ private fun LifeLabApp(
     var filesOpen by rememberSaveable { mutableStateOf(false) }
     var importOnOpen by rememberSaveable { mutableStateOf(false) }
     var labOpen by rememberSaveable { mutableStateOf(false) }
+    var calendarOpen by rememberSaveable { mutableStateOf(false) }
+    var fitnessOpen by rememberSaveable { mutableStateOf(false) }
+    var insightsOpen by rememberSaveable { mutableStateOf(false) }
+    var activityFileFocus by remember { mutableStateOf<String?>(null) }
+    var activityDate by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    var activityKind by rememberSaveable { mutableStateOf(ACTIVITY_KIND_ALL) }
+    var calendarPeriod by rememberSaveable { mutableStateOf(ActivityPeriod.MONTH.key) }
+    var includeArchived by rememberSaveable { mutableStateOf(false) }
+    val overviewScroll = rememberScrollState()
+    var overviewReturnScroll by rememberSaveable { mutableStateOf(0) }
+    var restoreOverviewScroll by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val overviewLayoutStore = remember(context) { OverviewLayoutStore(context) }
+    var overviewLayout by remember { mutableStateOf(overviewLayoutStore.load()) }
+    var overviewLayoutDraft by remember { mutableStateOf(OverviewLayoutDraft(overviewLayout, overviewLayout)) }
+    val activityData = rememberActivityData(db, finance.repository, personal, includeArchived)
     val scope = rememberCoroutineScope()
 
+    fun openSettings() {
+        overviewLayoutDraft = OverviewLayoutDraft(overviewLayout, overviewLayout)
+        settingsOpen = true
+    }
+
+    fun saveOverviewLayout() {
+        val next = overviewLayoutDraft.save()
+        if (overviewLayoutStore.save(next)) {
+            overviewLayout = next
+            overviewLayoutDraft = OverviewLayoutDraft(next, next)
+        }
+    }
+
+    fun cancelOverviewLayout() {
+        overviewLayoutDraft = OverviewLayoutDraft(overviewLayout, overviewLayout)
+    }
+
     fun openTask(task: Task) {
-        if (taskLoading) return
+        if (taskLoading || actions.selection != null || actions.busy) return
         taskError = null
         taskLoadError = null
         taskLoadErrorTask = null
@@ -162,6 +219,7 @@ private fun LifeLabApp(
             try {
                 val loaded = subtaskDao.getForTask(task.id)
                 if (requestId != taskOpenRequestId || tab != Tab.TASKS) return@launch
+                if (actions.selection != null || actions.busy) return@launch
                 taskEditorSubtasks = loaded
                 taskEditor = task
             } catch (e: CancellationException) {
@@ -177,6 +235,9 @@ private fun LifeLabApp(
     }
 
     fun selectTab(entry: Tab) {
+        personal.exit()
+        finance.exit()
+        actions.clearSelection()
         if (entry != Tab.TASKS && tab == Tab.TASKS) {
             taskOpenRequestId++
             taskLoading = false
@@ -187,10 +248,15 @@ private fun LifeLabApp(
     }
 
     fun quickNote() {
-        val key = if (tab == Tab.NOTES) selectedNoteKey else "all"
+        val key = when {
+            tab != Tab.NOTES -> "all"
+            selectedNoteKey == CollectionDrawerModel.ARCHIVE_KEY || selectedNoteKey == CollectionDrawerModel.TRASH_KEY ->
+                CollectionDrawerModel.NOTE_INBOX_KEY
+            else -> selectedNoteKey
+        }
         val folder = key.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
         val validFolder = folder?.takeIf { id -> noteFolders?.any { it.id == id } == true }
-        if (key != selectedNoteKey || (folder != null && validFolder == null)) selectedNoteKey = "all"
+        selectedNoteKey = if (folder != null && validFolder == null) "all" else key
         selectTab(Tab.NOTES)
         noteError = null
         noteSaving = false
@@ -212,18 +278,71 @@ private fun LifeLabApp(
     }
 
     fun openFiles(import: Boolean) {
+        actions.clearSelection()
         if (taskLoading) {
             taskOpenRequestId++
             taskLoading = false
         }
+        activityFileFocus = null
         importOnOpen = import
         filesOpen = true
     }
 
-    fun openCollectionMove(kind: CollectionRecordKind, id: Long, expected: String?) {
+    fun openActivityRecord(id: RecordId) {
+        scope.launch {
+            try {
+                when (id) {
+                    is RecordId.Note -> {
+                        val note = noteDao.byId(id.id) ?: return@launch
+                        if (note.lifecycle != LifecycleState.ACTIVE || finance.repository.links.title(id) == null) return@launch
+                        calendarOpen = false
+                        selectedNoteKey = "all"
+                        selectTab(Tab.NOTES)
+                        noteError = null
+                        noteSaving = false
+                        noteEditor = note
+                    }
+                    is RecordId.Task -> {
+                        val task = taskDao.byId(id.id) ?: return@launch
+                        if (task.lifecycle != LifecycleState.ACTIVE || finance.repository.links.title(id) == null) return@launch
+                        calendarOpen = false
+                        selectedTaskKey = "all"
+                        selectTab(Tab.TASKS)
+                        openTask(task)
+                    }
+                    is RecordId.File -> {
+                        if (finance.repository.links.title(id) == null) return@launch
+                        calendarOpen = false
+                        openFiles(false)
+                        activityFileFocus = id.id
+                    }
+                    is RecordId.Domain -> when (id.kind) {
+                        DomainRecordKind.FINANCE_TRANSACTION -> {
+                            if (finance.repository.links.title(id) == null) return@launch
+                            calendarOpen = false
+                            finance.open(FinancePage.Detail(id.id))
+                        }
+                        else -> {
+                            val space = PersonalSpace.entries.singleOrNull { it.id == id.spaceId } ?: return@launch
+                            if (personal.repository(space).links.title(id) == null) return@launch
+                            calendarOpen = false
+                            if (id.kind == DomainRecordKind.METRIC_OBSERVATION) personal.open(PersonalPage.Metrics(space))
+                            else personal.open(PersonalPage.Detail(space, id))
+                        }
+                    }
+                    is RecordId.Space -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun openCollectionMove(kind: CollectionRecordKind, id: Long, expected: String?, revision: Int, write: Long) {
         if (id <= 0L || moveBusy || moveRequest != null) return
         moveError = null
-        moveRequest = CollectionMoveRequest(kind, id, expected)
+        moveRequest = CollectionMoveRequest(kind, id, expected, revision, write)
     }
 
     fun navigateAfterMove(kind: CollectionRecordKind, target: String?) {
@@ -244,7 +363,7 @@ private fun LifeLabApp(
         }
     }
 
-    fun showMoveUndo(token: CollectionMoveToken) {
+    fun showMoveUndo(token: CollectionMoveToken, fromLink: Boolean) {
         moveSnackbar.currentSnackbarData?.dismiss()
         scope.launch {
             if (moveSnackbar.showSnackbar("Moved to collection", actionLabel = "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
@@ -255,7 +374,7 @@ private fun LifeLabApp(
                 } catch (_: Exception) {
                     false
                 }
-                if (undone) {
+                if (undone && !fromLink) {
                     if (token.kind == CollectionRecordKind.NOTE && tab == Tab.NOTES &&
                         selectedNoteKey == (token.to?.let { "folder:$it" } ?: "unclassified") && noteEditor == null) {
                         selectedNoteKey = token.from?.let { "folder:$it" } ?: "unclassified"
@@ -270,7 +389,17 @@ private fun LifeLabApp(
         }
     }
 
+    val personalPage = personal.page
+    val page = finance.page.takeUnless { personalPage != null && it === personal.returnTo }
+    val personalLocal = if (page == null) personalPage as? PersonalPage.Local else null
+    val local = page as? FinancePage.Local
+
     val moveOverlay: @Composable () -> Unit = {
+        if ((local != null || personalLocal != null) && moveSnackbar.currentSnackbarData != null) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
+                SnackbarHost(moveSnackbar)
+            }
+        }
         moveRequest?.let { request ->
             val cancelMove: () -> Unit = {
                 if (!moveBusy && moveRequest === request) {
@@ -284,11 +413,14 @@ private fun LifeLabApp(
                     moveError = null
                     scope.launch {
                         try {
-                            when (val result = moveCoordinator.move(request.kind, request.recordId, request.expected, target)) {
+                            when (val result = moveCoordinator.move(
+                                request.kind, request.recordId, request.expected, target, request.revision, request.writeRevision
+                            )) {
                                 is CollectionMoveResult.Moved -> {
                                     moveRequest = null
-                                    navigateAfterMove(request.kind, target)
-                                    showMoveUndo(result.token)
+                                    val fromLink = local?.via != null
+                                    if (fromLink) finance.back() else navigateAfterMove(request.kind, target)
+                                    showMoveUndo(result.token, fromLink)
                                 }
                                 CollectionMoveResult.Unchanged -> moveRequest = null
                                 CollectionMoveResult.Rejected -> moveError = "Collection or record changed. Cancel and reopen it."
@@ -307,7 +439,7 @@ private fun LifeLabApp(
                 CollectionRecordKind.NOTE -> {
                     val tree = noteFolders?.let { NoteFolderTree.build(it) }
                     val currentLabel = when {
-                        request.expected == null -> "Unclassified"
+                        request.expected == null -> "Inbox"
                         tree == null -> "Loading"
                         else -> tree.rowFor(request.expected)?.let { NoteFolderMoveUi.displayPath(it) }
                             ?: "Unavailable collection"
@@ -327,7 +459,7 @@ private fun LifeLabApp(
                 }
                 CollectionRecordKind.TASK -> {
                     val destinations = taskLists?.let { lists ->
-                        listOf(MoveDestination(null, "Inbox")) + lists.map { MoveDestination(it.id, it.name) }
+                        taskMoveDestinations(lists)
                     }
                     val currentLabel = destinations?.firstOrNull { it.id == request.expected }?.label
                         ?: if (destinations == null) "Loading" else "Unavailable collection"
@@ -347,22 +479,87 @@ private fun LifeLabApp(
         }
     }
 
-    noteEditor?.let { editing ->
+    val writing = if (page == null) personalPage as? PersonalPage.Write else null
+    if (page is FinancePage.MonthlyNote) {
+        FinanceMonthlyNote(finance, page, noteFolders)
+        return
+    }
+    val linkedFile = local?.target as? RecordId.File
+    val linked = if (local != null && linkedFile == null) {
+        loadFinanceEditor(finance, local) ?: return
+    } else if (personalLocal != null) {
+        loadPersonalEditor(personal, personalLocal) ?: return
+    } else null
+
+    fun closeLinked() {
+        when {
+            local != null && finance.page == local -> finance.back()
+            personalLocal != null || writing != null -> personal.back()
+        }
+    }
+
+    fun canFollow() = !noteSaving && !taskSaving && !moveBusy && moveRequest == null && !finance.busy && !personal.busy
+
+    // Only leave a clean editor. On return, reload the original and its current revision.
+    fun leaveCleanEditor() {
+        noteEditor = null
+        taskEditor = null
+        taskEditorSubtasks = emptyList()
+        noteError = null
+        taskError = null
+    }
+
+    fun followTransaction(origin: RecordId, target: RecordId.Domain) {
+        if (!canFollow()) return
+        if (origin !is RecordId.File) {
+            leaveCleanEditor()
+            if (local == null && personalLocal == null) finance.open(FinancePage.Local(origin))
+        }
+        finance.open(FinancePage.Detail(target.id))
+    }
+
+    val editorLinks: @Composable (LifecycleRef, Boolean) -> Unit = { ref, clean ->
+        if (ref.position.isActive()) {
+            val origin = ref.editorId()
+            val enabled = clean && canFollow()
+            NoteTaskSection(finance.noteTasks, ref, enabled) { edge ->
+                if (clean && canFollow()) {
+                    leaveCleanEditor()
+                    finance.followEditor(origin, edge, fromCollection = local == null && personalLocal == null)
+                }
+            }
+            FinanceBacklinks(finance, origin, enabled) { if (clean) followTransaction(origin, it) }
+            PersonalBacklinks(personal, origin, enabled) { space, target ->
+                if (clean && canFollow()) {
+                    leaveCleanEditor()
+                    personal.backlink(space, origin, target, local)
+                }
+            }
+        }
+    }
+
+    (writing?.note ?: linked?.note ?: noteEditor)?.let { editing ->
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             NoteDetailScreen(
                 initial = editing,
                 folders = noteFolders,
-                errorMessage = noteError,
-                isSaving = noteSaving || moveBusy,
-                onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.NOTE, editing.id, editing.folderId) }) else null,
+                errorMessage = if (writing != null) personal.error else noteError,
+                isSaving = noteSaving || moveBusy || personal.busy,
+                retainedDraft = writing?.draft,
+                relatedRecords = { enabled ->
+                    if (editing.id > 0L) editorLinks(editing.lifecycleRef(), enabled)
+                },
+                onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.NOTE, editing.id, editing.folderId, editing.lifecycleRevision, editing.writeRevision) }) else null,
                 onDismiss = {
                     if (!noteSaving) {
                         noteEditor = null
                         noteError = null
+                        closeLinked()
                     }
                 },
                 onSave = { note ->
-                    if (!noteSaving) {
+                    if (writing != null) personal.saveLinked(writing, note = note)
+                    else if (!noteSaving) {
                         noteSaving = true
                         noteError = null
                         scope.launch {
@@ -370,10 +567,11 @@ private fun LifeLabApp(
                                 if (note.id == 0L) {
                                     noteDao.insert(note)
                                 } else {
-                                    check(noteDao.updateEditedContent(note.id, note.title, note.body, note.starred, note.updatedAt) == 1) { "Note is unavailable." }
+                                    check(noteDao.updateEditedContent(note.id, note.title, note.body, note.starred, note.updatedAt, note.lifecycleRevision, note.writeRevision) == 1) { "Note is unavailable." }
                                 }
                                 noteEditor = null
                                 noteError = null
+                                closeLinked()
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -384,20 +582,21 @@ private fun LifeLabApp(
                         }
                     }
                 },
-                onDelete = if (editing.id != 0L) {
-                    {
+                onLifecycle = if (editing.id != 0L) {
+                    { action ->
                         if (!noteSaving) {
                             noteSaving = true
                             noteError = null
                             scope.launch {
                                 try {
-                                    noteDao.delete(editing)
+                                    actions.changeFromEditor(editing.lifecycleRef(), action)
                                     noteEditor = null
                                     noteError = null
+                                    closeLinked()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
-                                    noteError = e.message ?: "Could not delete note"
+                                    noteError = e.message ?: "Could not change note"
                                 } finally {
                                     noteSaving = false
                                 }
@@ -411,23 +610,29 @@ private fun LifeLabApp(
         return
     }
 
-    taskEditor?.let { editing ->
+    (writing?.taskDraft ?: linked?.task ?: taskEditor)?.let { editing ->
         TaskEditorDialog(
             initial = editing,
-            initialSubtasks = taskEditorSubtasks,
+            initialSubtasks = if (writing != null) emptyList() else linked?.subtasks ?: taskEditorSubtasks,
             taskLists = taskLists,
-            errorMessage = taskError,
-            isSaving = taskSaving || moveBusy,
-            onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.TASK, editing.id, editing.listId) }) else null,
+            errorMessage = if (writing != null) personal.error else taskError,
+            isSaving = taskSaving || moveBusy || personal.busy,
+            newLinkedTask = writing != null,
+            relatedRecords = { enabled ->
+                if (editing.id > 0L) editorLinks(editing.lifecycleRef(), enabled)
+            },
+            onRequestMove = if (editing.id != 0L) ({ openCollectionMove(CollectionRecordKind.TASK, editing.id, editing.listId, editing.lifecycleRevision, editing.writeRevision) }) else null,
             onDismiss = {
                 if (!taskSaving) {
                     taskEditor = null
                     taskEditorSubtasks = emptyList()
                     taskError = null
+                    closeLinked()
                 }
             },
             onSave = { task, subtasks ->
-                if (!taskSaving) {
+                if (writing != null) personal.saveLinked(writing, task = task, children = subtasks)
+                else if (!taskSaving) {
                     taskSaving = true
                     taskError = null
                     scope.launch {
@@ -436,6 +641,7 @@ private fun LifeLabApp(
                             taskEditor = null
                             taskEditorSubtasks = emptyList()
                             taskError = null
+                            closeLinked()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -446,21 +652,22 @@ private fun LifeLabApp(
                     }
                 }
             },
-            onDelete = if (editing.id != 0L) {
-                {
+            onLifecycle = if (editing.id != 0L) {
+                { action ->
                     if (!taskSaving) {
                         taskSaving = true
                         taskError = null
                         scope.launch {
                             try {
-                                taskRepository.deleteTask(editing)
+                                actions.changeFromEditor(editing.lifecycleRef(), action)
                                 taskEditor = null
                                 taskEditorSubtasks = emptyList()
                                 taskError = null
+                                closeLinked()
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                taskError = e.message ?: "Could not delete task"
+                                taskError = e.message ?: "Could not change task"
                             } finally {
                                 taskSaving = false
                             }
@@ -487,63 +694,138 @@ private fun LifeLabApp(
 
     if (settingsOpen) {
         SettingsScreen(
-            themeOption = themeOption,
-            onThemeChange = onThemeChange,
+            retention = actions.retention,
+            settings = settings,
+            onSettingsChange = onSettingsChange,
+            overviewLayout = overviewLayoutDraft,
+            onOverviewLayoutChange = { overviewLayoutDraft = it },
+            onOverviewLayoutSave = { saveOverviewLayout() },
+            onOverviewLayoutCancel = { cancelOverviewLayout() },
             onOpenLegacyBackup = {
                 legacyBackupFromSettings = true
                 legacyBackupOpen = true
             },
-            onBack = { settingsOpen = false }
+            onBack = {
+                cancelOverviewLayout()
+                settingsOpen = false
+            }
         )
         return
     }
 
-    if (filesOpen) {
+    if (calendarOpen) {
+        CalendarActivityScreen(
+            data = activityData,
+            date = runCatching { LocalDate.parse(activityDate) }.getOrDefault(LocalDate.now()),
+            onDateChange = { activityDate = it.toString() },
+            kind = activityKind,
+            onKindChange = { activityKind = it },
+            period = calendarPeriod,
+            onPeriodChange = { calendarPeriod = it },
+            includeArchived = includeArchived,
+            onIncludeArchivedChange = { includeArchived = it },
+            onOpenRecord = { openActivityRecord(it) },
+            onBack = {
+                calendarOpen = false
+                if (tab == Tab.TODAY) restoreOverviewScroll = true
+            }
+        )
+        return
+    }
+
+    if (fitnessOpen) {
+        FitnessScreen(db = db, onBack = { fitnessOpen = false })
+        return
+    }
+
+    if (insightsOpen) {
+        InsightsScreen(
+            db = db,
+            personal = personal,
+            onBack = { insightsOpen = false },
+            onOpenRecord = { insightsOpen = false; openActivityRecord(it) }
+        )
+        return
+    }
+
+    if (linkedFile != null || (filesOpen && page == null && personalPage == null)) {
         FilesScreen(
             repository = fileRepository,
-            importOnOpen = importOnOpen,
+            focusId = linkedFile?.id ?: activityFileFocus,
+            relatedRecords = { file, enabled ->
+                val origin = RecordId.File(file.id)
+                FinanceFileLinks(finance, origin, enabled) { followTransaction(origin, it) }
+            },
+            importOnOpen = linkedFile == null && importOnOpen,
             onImportHandled = { importOnOpen = false },
-            onBack = { filesOpen = false; importOnOpen = false }
+            onBack = {
+                if (linkedFile != null) closeLinked()
+                else {
+                    filesOpen = false
+                    activityFileFocus = null
+                    importOnOpen = false
+                }
+            }
         )
         return
     }
 
     if (labOpen) {
         BackHandler { labOpen = false }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-            TextButton(onClick = { labOpen = false }) { Text("Back") }
-            PendingScreen("Lab", "Experiments are not implemented in this native preview yet.")
+        LabScreen(
+            db = db,
+            spaceId = LAB_SPACE_ID,
+            onBack = { labOpen = false },
+            onOpenNote = { noteId ->
+                scope.launch {
+                    val note = noteDao.byId(noteId)
+                    if (note != null && note.lifecycle == LifecycleState.ACTIVE && finance.repository.links.title(RecordId.Note(noteId)) != null) {
+                        labOpen = false
+                        openActivityRecord(RecordId.Note(noteId))
+                    }
+                }
+            }
+        )
+        return
+    }
+
+    val bottomBar: @Composable (FinanceLedger.Account?) -> Unit = { account ->
+        LifeBottomBar(
+            selected = if (page == null && personalPage is PersonalPage.Home) Tab.EXPERIMENTS.ordinal else tab.ordinal,
+            personalActions = if (page == null && personalPage is PersonalPage.Home)
+                personal.quickActions(personalPage.space) else emptyList(),
+            onSelect = { selectTab(Tab.entries[it]) },
+            onQuickNote = { quickNote() },
+            onQuickTask = { quickTask() },
+            onImportFile = { personal.exit(); finance.exit(); openFiles(true) },
+            onAddTransaction = if (page?.root == true) {
+                { finance.open(FinancePage.Editor(null, account)) }
+            } else null,
+        )
+    }
+    if (page != null) {
+        FinanceScreen(finance, page, bottomBar)
+        return
+    }
+
+    if (personalPage != null) {
+        PersonalScreen(personal, personalPage, bottomBar = { bottomBar(null) }) { repo, close ->
+            PersonalFileImportScreen(repo, close)
         }
         return
     }
 
+    BackHandler(enabled = actions.selection != null) {
+        if (!actions.busy) actions.clearSelection()
+    }
     Scaffold(
-        snackbarHost = {
-            SnackbarHost(moveSnackbar) { data ->
-                Snackbar(
-                    action = {
-                        if (data.visuals.actionLabel != null) {
-                            IconButton(onClick = { data.performAction() }) {
-                                Icon(Icons.Filled.ArrowBack, contentDescription = "Undo move")
-                            }
-                        }
-                    }
-                ) { Text(data.visuals.message) }
-            }
-        },
-        bottomBar = {
-            LifeBottomBar(
-                selected = tab.ordinal,
-                onSelect = { selectTab(Tab.entries[it]) },
-                onQuickNote = { quickNote() },
-                onQuickTask = { quickTask() },
-                onImportFile = { openFiles(true) }
-            )
-        }
+        snackbarHost = { SnackbarHost(actions.snackbar) },
+        bottomBar = { bottomBar(null) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.NOTES -> NotesCollectionScreen(
+                    actions = actions,
                     dao = noteDao,
                     folderDao = folderDao,
                     selectedKey = selectedNoteKey,
@@ -579,34 +861,67 @@ private fun LifeLabApp(
                     }
                     Box(modifier = Modifier.weight(1f)) {
                         TasksCollectionScreen(
+                            actions = actions,
                             dao = taskDao,
                             subtaskDao = subtaskDao,
                             listDao = taskListDao,
                             selectedKey = selectedTaskKey,
-                            onSelectedKeyChange = { selectedTaskKey = it },
+                            onSelectedKeyChange = {
+                                taskOpenRequestId++
+                                taskLoading = false
+                                taskLoadError = null
+                                taskLoadErrorTask = null
+                                selectedTaskKey = it
+                            },
                             onOpen = { openTask(it) }
                         )
                     }
                 }
                 Tab.TODAY -> PersonalOverview(
                     db = db,
+                    pinnedReadings = { PinnedReadings(finance.metrics) },
                     openNotes = { selectedNoteKey = "all"; selectTab(Tab.NOTES) },
                     openTasks = { selectedTaskKey = "all"; selectTab(Tab.TASKS) },
                     openTodayTasks = { selectedTaskKey = "today"; selectTab(Tab.TASKS) },
-                    openFiles = { openFiles(false) }
+                    openFiles = { openFiles(false) },
+                    activityData = activityData,
+                    selectedDate = runCatching { LocalDate.parse(activityDate) }.getOrDefault(LocalDate.now()),
+                    onSelectedDate = { activityDate = it.toString() },
+                    onOpenCalendar = { date ->
+                        overviewReturnScroll = overviewScroll.value
+                        activityDate = date.toString()
+                        calendarPeriod = ActivityPeriod.DAY.key
+                        calendarOpen = true
+                    },
+                    activityKind = activityKind,
+                    onActivityKindChange = { activityKind = it },
+                    includeArchived = includeArchived,
+                    onIncludeArchivedChange = { includeArchived = it },
+                    onOpenRecord = { openActivityRecord(it) },
+                    layout = overviewLayout,
+                    onOpenSettings = { openSettings() },
+                    scrollState = overviewScroll,
+                    restoreScrollPosition = overviewReturnScroll.takeIf { restoreOverviewScroll },
+                    onScrollRestored = { restoreOverviewScroll = false }
                 )
                 Tab.EXPERIMENTS -> PersonalMenu(
+                    openFinance = { finance.open(FinancePage.Overview) },
+                    openPersonal = { personal.open(PersonalPage.Home(it)) },
                     openFiles = { openFiles(false) },
                     openLab = { labOpen = true },
-                    openSettings = { settingsOpen = true },
+                    openSettings = { openSettings() },
+                    openCalendar = { calendarOpen = true },
+                    openFitness = { fitnessOpen = true },
+                    openInsights = { insightsOpen = true },
                     openBackup = { legacyBackupFromSettings = false; legacyBackupOpen = true }
                 )
             }
         }
     }
+    LifecycleConfirmation(actions)
     quickTaskDraft?.let { draft ->
         val collectionLabel = draft.listId?.let { id ->
-            taskLists?.firstOrNull { it.id == id }?.name ?: "Unavailable collection"
+            taskLists?.let { taskMoveDestinations(it) }?.firstOrNull { it.id == id }?.label ?: "Unavailable collection"
         } ?: "Inbox"
         QuickTaskSheet(
             collectionLabel = collectionLabel,
@@ -658,8 +973,13 @@ private fun PendingScreen(title: String, message: String) {
 
 @Composable
 private fun SettingsScreen(
-    themeOption: LifeThemeOption,
-    onThemeChange: (LifeThemeOption) -> Unit,
+    retention: RetentionRepository,
+    settings: TraceSettings,
+    onSettingsChange: (TraceSettings) -> Unit,
+    overviewLayout: OverviewLayoutDraft,
+    onOverviewLayoutChange: (OverviewLayoutDraft) -> Unit,
+    onOverviewLayoutSave: () -> Unit,
+    onOverviewLayoutCancel: () -> Unit,
     onOpenLegacyBackup: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -673,28 +993,98 @@ private fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        Text("Theme", style = MaterialTheme.typography.titleMedium)
+        Text("Display mode", style = MaterialTheme.typography.titleMedium)
         Column(modifier = Modifier.selectableGroup()) {
-            LifeThemeOption.entries.forEach { option ->
+            DisplayMode.values().forEach { mode ->
+                val label = TraceLocalization.label(
+                    TraceLocalization.displayModeSemanticKey(mode)
+                ) ?: mode.stableKey
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .selectable(
-                            selected = themeOption == option,
-                            onClick = { onThemeChange(option) },
+                            selected = settings.displayMode == mode,
+                            onClick = { onSettingsChange(settings.copy(displayMode = mode)) },
                             role = Role.RadioButton
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     RadioButton(
-                        selected = themeOption == option,
+                        selected = settings.displayMode == mode,
                         onClick = null
                     )
-                    Text(option.label)
+                    Text(label)
                 }
             }
         }
+        Text("Accent palette", style = MaterialTheme.typography.titleMedium)
+        Column(modifier = Modifier.selectableGroup()) {
+            AccentPalette.values().forEach { palette ->
+                val label = TraceLocalization.label(
+                    TraceLocalization.accentPaletteSemanticKey(palette)
+                ) ?: palette.stableKey
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .selectable(
+                            selected = settings.accentPalette == palette,
+                            onClick = { onSettingsChange(settings.copy(accentPalette = palette)) },
+                            role = Role.RadioButton
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = settings.accentPalette == palette,
+                        onClick = null
+                    )
+                    Column(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Text(label)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            palette.tokens.forEach { token ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 12.dp)
+                                        .background(swatchColor(token))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text("Language", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = true,
+                onClick = null
+            )
+            Text(TraceLocalization.label("settings.language.english") ?: "English")
+        }
+        Text("System default uses English", style = MaterialTheme.typography.bodyMedium)
+        OverviewLayoutSettingsSection(
+            draft = overviewLayout,
+            onChange = onOverviewLayoutChange,
+            onSave = onOverviewLayoutSave,
+            onCancel = onOverviewLayoutCancel,
+        )
+        TrashRetentionSettings(retention)
         Button(onClick = onOpenLegacyBackup) {
             Text("Legacy Backup")
         }
@@ -704,9 +1094,11 @@ private fun SettingsScreen(
     }
 }
 
+private fun swatchColor(hex: String): Color = Color(("FF$hex").toLong(16).toInt())
+
 @Composable
 private fun NotesScreen(dao: NoteDao, scope: CoroutineScope, onOpen: (Note) -> Unit) {
-    val notesFlow = remember { dao.observeAll() }
+    val notesFlow = remember { dao.observeByLifecycle(LifecycleState.ACTIVE) }
     val notes by notesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     if (notes.isEmpty()) {
@@ -732,7 +1124,7 @@ private fun NotesScreen(dao: NoteDao, scope: CoroutineScope, onOpen: (Note) -> U
                         )
                         TextButton(onClick = {
                             scope.launch {
-                                check(dao.toggleStar(note.id, System.currentTimeMillis()) == 1) { "Note is unavailable." }
+                                check(dao.toggleStar(note.id, System.currentTimeMillis(), note.lifecycleRevision, note.writeRevision) == 1) { "Note is unavailable." }
                             }
                         }) {
                             Text(if (note.starred) "★" else "☆")
@@ -753,7 +1145,7 @@ private fun TasksScreen(
     scope: CoroutineScope,
     onOpen: (Task) -> Unit
 ) {
-    val tasksFlow = remember { dao.observeAll() }
+    val tasksFlow = remember { dao.observeByLifecycle(LifecycleState.ACTIVE) }
     val tasks by tasksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val subtasksFlow = remember { subtaskDao.observeAll() }
     val allSubtasks by subtasksFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -791,7 +1183,7 @@ private fun TasksScreen(
                         TextButton(onClick = {
                             scope.launch {
                                 try {
-                                    check(dao.toggleStar(task.id) == 1) { "Task is unavailable." }
+                                    check(dao.toggleStar(task.id, task.lifecycleRevision, task.writeRevision) == 1) { "Task is unavailable." }
                                     actionError = null
                                 } catch (e: CancellationException) {
                                     throw e
@@ -809,7 +1201,7 @@ private fun TasksScreen(
                             onSelect = { newStatus ->
                                 scope.launch {
                                     try {
-                                        check(dao.setStatus(task.id, StatusLogic.transition(task.status, newStatus)) == 1) { "Task is unavailable." }
+                                        check(dao.setStatus(task.id, StatusLogic.transition(task.status, newStatus), task.lifecycleRevision, task.writeRevision) == 1) { "Task is unavailable." }
                                         actionError = null
                                     } catch (e: CancellationException) {
                                         throw e
@@ -838,65 +1230,6 @@ private fun TasksScreen(
     }
 }
 
-@Composable
-private fun NoteEditorDialog(
-    initial: Note,
-    errorMessage: String?,
-    isSaving: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (Note) -> Unit,
-    onDelete: (() -> Unit)?
-) {
-    var title by remember(initial.id) { mutableStateOf(initial.title) }
-    var body by remember(initial.id) { mutableStateOf(initial.body) }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        title = { Text(if (initial.id == 0L) "New note" else "Edit note") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Title") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text("Body") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (errorMessage != null) {
-                    Text(errorMessage, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        initial.copy(
-                            title = title.trim(),
-                            body = body,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                },
-                enabled = !isSaving
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete, enabled = !isSaving) { Text("Delete") }
-                }
-                TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
-            }
-        }
-    )
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TaskEditorDialog(
@@ -907,8 +1240,10 @@ private fun TaskEditorDialog(
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (Task, List<Subtask>) -> Unit,
-    onDelete: (() -> Unit)?,
-    onRequestMove: (() -> Unit)? = null
+    onLifecycle: ((LifecycleAction) -> Unit)?,
+    onRequestMove: (() -> Unit)? = null,
+    relatedRecords: (@Composable (canOpen: Boolean) -> Unit)? = null,
+    newLinkedTask: Boolean = false,
 ) {
     var title by remember(initial.id) { mutableStateOf(initial.title) }
     var summary by remember(initial.id) { mutableStateOf(initial.summary) }
@@ -923,7 +1258,7 @@ private fun TaskEditorDialog(
     var subtasks by remember(initial.id) { mutableStateOf(initialSubtasks) }
     var newSubtask by remember(initial.id) { mutableStateOf("") }
     var localError by remember(initial.id) { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var pendingAction by remember { mutableStateOf<LifecycleAction?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
     var confirmMoveDirty by remember { mutableStateOf(false) }
     val titleFocus = remember { FocusRequester() }
@@ -971,7 +1306,7 @@ private fun TaskEditorDialog(
             localError = null
             onSave(
                 initial.copy(
-                    title = trimmedTitle,
+                    title = if (newLinkedTask) title else trimmedTitle,
                     summary = summary,
                     body = body,
                     starred = starred,
@@ -983,7 +1318,7 @@ private fun TaskEditorDialog(
                     deadlineTime = deadlineTime.trim().ifBlank { null }
                 ),
                 subtasks.mapIndexed { index, sub ->
-                    sub.copy(title = sub.title.trim(), position = index)
+                    sub.copy(title = if (newLinkedTask) sub.title else sub.title.trim(), position = index)
                 }
             )
         }
@@ -993,8 +1328,8 @@ private fun TaskEditorDialog(
 
     fun requestBack() {
         if (isSaving) return
-        if (confirmDelete) {
-            confirmDelete = false
+        if (pendingAction != null) {
+            pendingAction = null
             return
         }
         if (confirmLeave) {
@@ -1012,7 +1347,8 @@ private fun TaskEditorDialog(
         requestBack()
     }
 
-    val selectedList = taskLists?.firstOrNull { it.id == listId }
+    val listTargets = remember(taskLists) { taskLists?.let { taskMoveDestinations(it) } }
+    val selectedList = listTargets?.firstOrNull { it.id == listId }
     val missingList = listId != null && taskLists != null && selectedList == null
 
     TaskDetailLayout(
@@ -1049,15 +1385,11 @@ private fun TaskEditorDialog(
                                 requestLeave()
                             }
                         )
-                        if (onDelete != null) {
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                enabled = !isSaving,
-                                onClick = {
-                                    menuExpanded = false
-                                    confirmDelete = true
-                                }
-                            )
+                        if (onLifecycle != null) {
+                            EditorLifecycleMenu { action ->
+                                menuExpanded = false
+                                pendingAction = action
+                            }
                         }
                     }
                 }
@@ -1114,7 +1446,7 @@ private fun TaskEditorDialog(
                             when {
                                 taskLists == null -> "Collection: Loading…"
                                 listId == null -> "Collection: Inbox"
-                                selectedList != null -> "Collection: ${selectedList.name}"
+                                selectedList != null -> "Collection: ${selectedList.label}"
                                 else -> "Collection: Unavailable list"
                             }
                         )
@@ -1123,18 +1455,9 @@ private fun TaskEditorDialog(
                         expanded = initial.id == 0L && listMenuExpanded,
                         onDismissRequest = { listMenuExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Inbox") },
-                            enabled = !isSaving,
-                            onClick = {
-                                listMenuExpanded = false
-                                listId = null
-                                localError = null
-                            }
-                        )
-                        taskLists?.forEach { list ->
+                        listTargets?.forEach { list ->
                             DropdownMenuItem(
-                                text = { Text(list.name) },
+                                text = { Text(list.label) },
                                 enabled = !isSaving,
                                 onClick = {
                                     listMenuExpanded = false
@@ -1151,6 +1474,13 @@ private fun TaskEditorDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+                if (newLinkedTask) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isSaving) StatusIcon(status)
+                        else StatusSelector(status, onSelect = { status = StatusLogic.transition(status, it) })
+                        Text(StatusLogic.label(status))
+                    }
                 }
                 val descriptionUsesSummary = remember(initial.id) { initial.body.isEmpty() && initial.summary.isNotEmpty() }
                 val hasSeparateSummary = remember(initial.id) { initial.body.isNotEmpty() && initial.summary.isNotEmpty() }
@@ -1207,6 +1537,7 @@ private fun TaskEditorDialog(
                         )
                     }
                 }
+                relatedRecords?.invoke(!dirty && !isSaving)
                 Text(
                     "Subtasks ${subtasks.count { it.done }}/${subtasks.size}",
                     style = MaterialTheme.typography.labelLarge
@@ -1332,7 +1663,9 @@ private fun TaskEditorDialog(
                         TextButton(
                             onClick = {
                                 if (newSubtask.isNotBlank()) {
-                                    subtasks = SubtaskEditLogic.add(subtasks, initial.id, newSubtask)
+                                    subtasks = if (newLinkedTask) {
+                                        subtasks + Subtask(taskId = initial.id, title = newSubtask, done = false, position = subtasks.size)
+                                    } else SubtaskEditLogic.add(subtasks, initial.id, newSubtask)
                                     newSubtask = ""
                                 }
                             },
@@ -1399,23 +1732,14 @@ private fun TaskEditorDialog(
         )
     }
 
-    if (confirmDelete && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete task?") },
-            text = { Text("This task and its subtasks will be deleted.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmDelete = false
-                        onDelete()
-                    },
-                    enabled = !isSaving
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
-            }
-        )
+    pendingAction?.let { action ->
+        if (onLifecycle != null) {
+            EditorLifecycleDialog(
+                action, dirty, isSaving,
+                onCancel = { pendingAction = null },
+                onSave = { saveDraft() },
+                onLifecycle = onLifecycle,
+            )
+        }
     }
 }

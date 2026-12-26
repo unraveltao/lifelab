@@ -10,6 +10,7 @@ class TaskRepository(private val db: LifeDatabase) {
         val trimmedTitle = task.title.trim()
         require(trimmedTitle.isNotEmpty()) { "Title is required" }
         val normalizedSubtasks = subtasks.map { subtask ->
+            require(subtask.removedAt == null) { "Removed subtask" }
             val trimmedSubtaskTitle = subtask.title.trim()
             require(trimmedSubtaskTitle.isNotEmpty()) { "Subtask titles cannot be blank" }
             subtask.copy(title = trimmedSubtaskTitle)
@@ -32,7 +33,12 @@ class TaskRepository(private val db: LifeDatabase) {
             val savedId = if (task.id == 0L) {
                 taskDao.insert(normalizedTask.copy(title = trimmedTitle))
             } else {
-                check(taskDao.updateEditedContent(task.id, trimmedTitle, normalizedTask.summary, normalizedTask.body, normalizedTask.starred) == 1) { "Task is unavailable." }
+                guard(task.lifecycleRef().position.isActive())
+                val updated = taskDao.updateEditedContent(
+                    task.id, trimmedTitle, normalizedTask.summary, normalizedTask.body,
+                    normalizedTask.starred, task.lifecycleRevision, task.writeRevision
+                )
+                check(updated == 1) { "Task is unavailable." }
                 task.id
             }
 
@@ -51,16 +57,20 @@ class TaskRepository(private val db: LifeDatabase) {
             }
 
             val keptIds = incomingIds.toSet()
-            existing.filter { it.id !in keptIds }.forEach { subtaskDao.delete(it) }
+            // A removal from a saved checklist must not erase the user's original row.
+            val removedAt = System.currentTimeMillis()
+            existing.filter { it.id !in keptIds }.forEach {
+                guard(subtaskDao.retire(savedId, it.id, removedAt) == 1)
+            }
             normalizedSubtasks.forEachIndexed { index, subtask ->
                 val normalized = subtask.copy(
                     taskId = savedId,
                     position = index
                 )
                 if (normalized.id > 0L) {
-                    subtaskDao.update(normalized)
+                    guard(subtaskDao.update(normalized) == 1)
                 } else {
-                    subtaskDao.insert(normalized.copy(id = 0))
+                    guard(subtaskDao.insert(normalized.copy(id = 0)) > 0)
                 }
             }
             savedId
@@ -68,8 +78,6 @@ class TaskRepository(private val db: LifeDatabase) {
     }
 
     suspend fun deleteTask(task: Task) {
-        db.withTransaction {
-            taskDao.delete(task)
-        }
+        taskDao.delete(task)
     }
 }

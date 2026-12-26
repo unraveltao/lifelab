@@ -45,7 +45,8 @@ class LegacyImportRepository(private val db: LifeDatabase) {
                 PreparedImport(
                     entry = archive.entry,
                     chunks = archive.chunks.toList(),
-                    notePlan = notePlan,
+                    // Legacy exports may list a child before its parent. Keep creation guards enabled.
+                    notePlan = notePlan.copy(folders = parentFirstFolders(notePlan.folders)),
                     taskPlan = taskPlan,
                 )
             }
@@ -58,6 +59,8 @@ class LegacyImportRepository(private val db: LifeDatabase) {
         } catch (_: LegacyMigrationException) {
             throw LegacyImportException(LegacyImportReason.INVALID_BACKUP)
         } catch (_: LegacyRelationException) {
+            throw LegacyImportException(LegacyImportReason.INVALID_BACKUP)
+        } catch (_: LifecycleConflict) {
             throw LegacyImportException(LegacyImportReason.INVALID_BACKUP)
         } catch (_: LegacyNoteMappingException) {
             throw LegacyImportException(LegacyImportReason.INVALID_BACKUP)
@@ -94,7 +97,7 @@ class LegacyImportRepository(private val db: LifeDatabase) {
                 if (archiveDao.countImports() > 0) {
                     throw LegacyImportException(LegacyImportReason.DIFFERENT_ARCHIVE)
                 }
-                if (archiveDao.nativeRecordCount() > 0L) {
+                if (archiveDao.nativeRecordCount() > 0L || archiveDao.hasLifecycleHistory()) {
                     throw LegacyImportException(LegacyImportReason.ALREADY_HAS_DATA)
                 }
 
